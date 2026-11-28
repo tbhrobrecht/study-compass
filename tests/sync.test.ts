@@ -1,0 +1,174 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { DexieStorage, StudyDatabase } from '../src/storage/dexie';
+import { SyncLocal } from '../src/sync/local';
+import { SyncCoordinator } from '../src/sync/coordinator';
+import { CloudError, type CloudPort } from '../src/ports/cloud';
+import { equal, keyOf, normaliseRecord, type CloudRecord, type Operation, type UploadResult } from '../src/domain/sync';
+import { contentKey, type Item } from '../src/domain/model';
+import { fixture, now } from './fixtures';
+import { emptyLibrary } from '../src/domain/model';
+
+class Cloud implements CloudPort {
+  rows = new Map<string, CloudRecord>(); seq = 0; fail = false;
+  beforePush?: () => Promise<void>;
+  async pull(after: string, limit: number) { if (this.fail) throw new CloudError('Offline', 'network'); return structuredClone([...this.rows.values()].filter(r => BigInt(r.seq) > BigInt(after)).sort((a,b) => Number(BigInt(a.seq)-BigInt(b.seq))).slice(0,limit)); }
+  async push(ops: Operation[]): Promise<UploadResult[]> {
+    if (this.fail) throw new CloudError('Offline', 'network');
+    await this.beforePush?.(); this.beforePush = undefined;
+    return ops.map(op => {
+      const old = this.rows.get(op.key);
+      if (old && equal(old.data, op.data)) return { opId: op.opId, status: 'unchanged', record: structuredClone(old) };
+      if (old && (old.version !== op.baseVersion || ['items','attempts'].includes(op.entity))) return { opId: op.opId, status: 'conflict', record: structuredClone(old) };
+      if (op.entity === 'items' && op.data) {
+        const match = [...this.rows.values()].find(r => r.entity === 'items' && r.data && (r.data as Item).deckId === (op.data as Item).deckId && contentKey(r.data as Item) === contentKey(op.data as Item));
+        if (match) return { opId: op.opId, status: 'duplicate', record: structuredClone(match) };
+      }
+      const record: CloudRecord = { entity: op.entity, id: op.id, data: structuredClone(op.data), version: (old?.version ?? 0)+1, seq: String(++this.seq) };
+      this.rows.set(op.key, record); return { opId: op.opId, status: 'applied', record: structuredClone(record) };
+    });
+  }
+}
+const stores: DexieStorage[] = []; const runners: SyncCoordinator[] = [];
+function device(cloud = new Cloud()) { const storage = new DexieStorage(new StudyDatabase(`sync-${crypto.randomUUID()}`), true); stores.push(storage); const local = new SyncLocal(storage); const sync = new SyncCoordinator(local, cloud); runners.push(sync); return { storage, local, sync, cloud }; }
+afterEach(async () => { runners.splice(0).forEach(r => r.stop()); for (const s of stores.splice(0)) await s.db.delete(); });
+
+describe('durable account synchronisation', () => {
+  it('resumes a bulk upload in smaller batches after a lost acknowledgement and publishes progress', async () => {
+    const a=device();const source=fixture();const library={...emptyLibrary(),subjects:source.subjects,decks:source.decks.map(d=>({...d,lectureId:null})),items:Array.from({length:336},(_,i)=>({...structuredClone(source.items[0]),id:`bulk-${i}`,question:`Synthetic question ${i}`}))};
+    await a.storage.restore(library);const sizes:number[]=[];const counts:number[]=[];let interrupted=false;
+    a.sync.subscribe(()=>counts.push(a.sync.getSnapshot().pending));const push=a.cloud.push.bind(a.cloud);
+    a.cloud.push=async ops=>{if(ops[0].entity==='items'){sizes.push(ops.length);if(!interrupted){interrupted=true;await push(ops);throw new CloudError('Lost acknowledgement','timeout');}}return push(ops);};
+    await a.sync.sync(true);expect(a.sync.getSnapshot()).toMatchObject({phase:'idle',pending:0,error:null});
+    expect(sizes.slice(0,2)).toEqual([50,25]);expect(counts).toContain(311);expect([...a.cloud.rows.values()].filter(r=>r.entity==='items')).toHaveLength(336);
+    const b=device(a.cloud);await b.sync.sync(true);expect((await b.storage.load()).items).toHaveLength(336);
+  },30000);
+  it('reports missing dependencies instead of claiming a completed cycle is still syncing',async()=>{
+    const a=device();await a.storage.restore(fixture());await a.local.db.syncOutbox.delete('subjects:s1');
+    await a.sync.sync(true);expect(a.sync.getSnapshot()).toMatchObject({phase:'error',error:expect.stringContaining('dependencies')});expect((await a.storage.load()).items).toHaveLength(2);
+  });
+  it('only confirms a migration after every pending change reaches the cloud', async () => {
+    const a=device();await a.local.db.syncFlags.put({id:'migration:original',value:'pending'});
+    await a.storage.saveSubject({id:'s',name:'Not uploaded'});await a.local.markSuccess(now);
+    expect((await a.local.status()).state.lastSuccess).toBeNull();expect((await a.local.db.syncFlags.get('migration:original'))?.value).toBe('pending');
+    await a.sync.sync(true);expect((await a.local.db.syncFlags.get('migration:original'))?.value).not.toBe('pending');
+  });
+  it('holds children until the server has acknowledged their parents', async () => {
+    const a=device();await a.storage.restore(fixture());expect((await a.local.pending()).map(o=>o.entity)).toEqual(['subjects']);
+    const sent=await a.local.pending();await a.local.acknowledge(sent,await a.cloud.push(sent));expect((await a.local.pending()).map(o=>o.entity)).toEqual(['lectures']);
+    await a.sync.sync(true);expect((await a.local.status()).pending).toBe(0);
+  });
+  it('remaps a removed bookmark when an unsent item is recognised as a duplicate', async () => {
+    const a=device();await a.storage.restore(fixture());await a.sync.sync(true);
+    const b=device(a.cloud);const source=structuredClone(await a.storage.load());source.items.find(i=>i.id==='q1')!.id='q2';source.sessions[0].queue=['q2'];await b.storage.restore(source);
+    await b.storage.bookmark('q2',true,now);await b.storage.bookmark('q2',false,now);await b.sync.sync(true);
+    expect(await b.local.db.syncOutbox.get('bookmarks:q2')).toBeUndefined();expect((await b.local.status()).pending).toBe(0);expect(a.cloud.rows.get('bookmarks:q1')?.data).toBeNull();
+  });
+  it('rejects a conflict choice from an outdated comparison', async () => {
+    const a=device();await a.storage.saveSubject({id:'s',name:'Initial'});await a.sync.sync(true);await a.storage.saveSubject({id:'s',name:'Local'});
+    const remote=a.cloud.rows.get('subjects:s')!;await a.local.db.syncConflicts.put({key:'subjects:s',entity:'subjects',id:'s',local:{id:'s',name:'Local'},remote:{...remote,version:3,data:{id:'s',name:'New cloud'}},reason:'Changed'});
+    await expect(a.local.resolve('subjects:s','cloud',2)).rejects.toThrow('cloud version changed');expect((await a.storage.load()).subjects[0].name).toBe('Local');
+  });
+  it('uploads and downloads every table without replacing IDs', async () => {
+    const a = device(); const b = device(a.cloud);
+    await a.storage.restore(fixture()); await a.storage.preferences({ id: 'preferences', theme: 'dark' }); await a.storage.bookmark('q1', true, now);
+    await a.sync.sync(true); await b.sync.sync(true);
+    const actual = await b.storage.load();
+    expect(actual.items).toEqual((await a.storage.load()).items); expect(actual.bookmarks).toHaveLength(1); expect(actual.settings[0].theme).toBe('dark');
+    expect(await a.local.pending()).toHaveLength(0); expect(b.sync.getSnapshot().phase).toBe('idle');
+  });
+  it('writes the outbox in the same transaction and rolls back invalid imports', async () => {
+    const { storage, local } = device(); await storage.restore(fixture());
+    const before = await local.pending();
+    await expect(storage.importItems('d1', [{ kind: 'card', term: 'Different', definition: 'D', formula: '', metadata: {} }], () => 'q1', now)).rejects.toThrow();
+    expect(await local.pending()).toEqual(before); expect((await storage.load()).items).toHaveLength(2);
+  });
+  it('retains a newer local edit while an earlier upload is in flight', async () => {
+    const a = device(); await a.storage.saveSubject({ id: 's', name: 'First' });
+    const sent = await a.local.pending();
+    a.cloud.beforePush = () => a.storage.saveSubject({ id: 's', name: 'Second' });
+    await a.local.acknowledge(sent, await a.cloud.push(sent));
+    expect((await a.storage.load()).subjects[0].name).toBe('Second');
+    expect((await a.local.pending())[0]).toMatchObject({ baseVersion: 1, data: { name: 'Second' } });
+    await a.sync.sync(true); expect((a.cloud.rows.get('subjects:s')!.data as { name: string }).name).toBe('Second');
+  });
+  it('replays after an acknowledgement is lost without duplicate attempts', async () => {
+    const a = device(); await a.storage.restore(fixture()); await a.sync.sync(true);
+    const s = (await a.storage.load()).sessions[0];
+    await a.storage.commitSession({ ...s, revision: s.revision+1, answered: true }, s.revision, [{ id:'a', sessionId:s.id,itemId:'q1',at:now,responseMs:1,selected:['a','c'],score:1,perfect:true,policy:'penalised',recall:null }]);
+    await a.cloud.push(await a.local.pending()); // transport fails after server commit
+    a.cloud.fail = true; await a.sync.sync(true); expect((await a.local.status()).pending).toBeGreaterThan(0);
+    a.cloud.fail = false; await a.sync.sync(true);
+    expect([...a.cloud.rows.values()].filter(r => r.entity === 'attempts')).toHaveLength(1); expect((await a.local.status()).pending).toBe(0);
+  });
+  it('preserves staged pages over a process restart before applying dependencies', async () => {
+    const a = device(); await a.storage.restore(fixture()); await a.sync.sync(true);
+    const b = device(a.cloud); const records = await a.cloud.pull('0',500);
+    await b.local.stage(records.slice(0,2));
+    expect((await b.storage.load()).subjects).toHaveLength(0);
+    const reopened = new SyncLocal(b.storage);
+    await reopened.stage(records.slice(2)); await reopened.applyInbox();
+    expect((await b.storage.load()).items).toHaveLength(2); expect((await reopened.status()).state.cursor).toBe(records.at(-1)!.seq);
+  });
+  it('detects concurrent name edits and applies explicit version-checked resolution', async () => {
+    const a = device(); const b = device(a.cloud); await a.storage.restore(fixture()); await a.sync.sync(true); await b.sync.sync(true);
+    await a.storage.saveSubject({ id:'s1', name:'Laptop' }); await b.storage.saveSubject({ id:'s1', name:'Phone' });
+    await a.sync.sync(true); await b.sync.sync(true);
+    expect((await b.local.status()).conflicts).toHaveLength(1); expect((await b.storage.load()).subjects[0].name).toBe('Phone');
+    await b.local.resolve('subjects:s1','local'); await b.sync.sync(true); await a.sync.sync(true);
+    expect((await a.storage.load()).subjects[0].name).toBe('Phone');
+  });
+  it('keeps independent attempts when two devices answer the same active session', async () => {
+    const a = device(); const b = device(a.cloud); await a.storage.restore(fixture()); await a.sync.sync(true); await b.sync.sync(true);
+    for (const [index,d] of [a,b].entries()) { const s=(await d.storage.load()).sessions[0]; await d.storage.commitSession({ ...s, selected: index ? ['a'] : ['a','c'], answered:true, revision:s.revision+1 },s.revision,[{id:`answer${index}`,sessionId:s.id,itemId:'q1',at:now,responseMs:1,selected:index?['a']:['a','c'],score:index?.5:1,perfect:!index,policy:'penalised',recall:null}]); }
+    await a.sync.sync(true); await b.sync.sync(true); await a.sync.sync(true);
+    expect((await a.storage.load()).attempts).toHaveLength(2); expect((await b.storage.load()).attempts).toHaveLength(2); expect((await b.local.status()).conflicts).toHaveLength(1);
+  });
+  it('propagates bookmark removal as a durable tombstone', async () => {
+    const a=device(); const b=device(a.cloud); await a.storage.restore(fixture()); await a.storage.bookmark('q1',true,now); await a.sync.sync(true); await b.sync.sync(true);
+    await b.storage.bookmark('q1',false,now); await b.sync.sync(true); await a.sync.sync(true);
+    expect((await a.storage.load()).bookmarks).toHaveLength(0); expect(a.cloud.rows.get('bookmarks:q1')!.data).toBeNull();
+  });
+  it('deduplicates canonical material and remaps unsent history safely', async () => {
+    const a=device(); const b=device(a.cloud); await a.storage.restore(fixture()); await a.sync.sync(true);
+    const source=fixture(); source.items[0].id='q2'; source.sessions[0].queue=['q2']; await b.storage.restore(source); await b.sync.sync(true);
+    expect((await b.storage.load()).items.map(i=>i.id)).toEqual(expect.arrayContaining(['q1','c1'])); expect((await b.storage.load()).items).toHaveLength(2); expect((await b.storage.load()).sessions[0].queue).toEqual(['q1']);
+  });
+  it('requires reviewed migration choices and rejects a stale preview', async () => {
+    const a=device(); await a.storage.restore(fixture()); const incoming=structuredClone(await a.storage.load()); incoming.subjects[0].name='Incoming';
+    const preview=await a.local.preview(incoming); expect(preview.conflicts).toHaveLength(1);
+    await expect(a.local.merge(incoming,{},preview.expected)).rejects.toThrow('Choose');
+    await a.local.merge(incoming,{'subjects:s1':'incoming'},preview.expected);
+    expect((await a.storage.load()).subjects[0].name).toBe('Incoming');
+    await expect(a.local.merge(incoming,{},preview.expected)).rejects.toThrow('changed');
+    const again=await a.local.preview(incoming); await a.local.merge(incoming,{},again.expected); expect((await a.storage.load()).sessions).toHaveLength(1);
+  });
+  it('persists retry backoff and respects a lease held by another window', async () => {
+    const a=device(); await a.storage.saveSubject({id:'s',name:'Offline'}); a.cloud.fail=true; await a.sync.sync(true);
+    expect((await a.local.status()).state.retries).toBe(1); expect((await a.local.pending())).toHaveLength(1);
+    await a.local.markFailure(1000,()=>0); expect((await a.local.status()).state.retryAt).toBe(3000);
+    expect(await a.local.lease('other',1000)).toBe(true); expect(await a.local.lease('me',2000)).toBe(false); expect(await a.local.lease('me',62000)).toBe(true);
+  });
+  it('rejects malformed acknowledgements without deleting local work', async () => {
+    const a=device(); await a.storage.saveSubject({id:'s',name:'Keep'}); const sent=await a.local.pending(); const results=await a.cloud.push(sent); results[0].record.data={id:'s',name:'Wrong'};
+    await expect(a.local.acknowledge(sent,results)).rejects.toThrow('differs'); expect(await a.local.pending()).toHaveLength(1);
+  });
+  it('normalises session revisions separately from cloud versions', () => { const session=fixture().sessions[0]; expect(normaliseRecord('sessions',{...session,revision:99})).toMatchObject({revision:0}); expect(keyOf('sessions',session.id)).toBe('sessions:session1'); });
+  it('restores an account backup repeatedly without duplicating progress',async()=>{
+    const a=device();const source=fixture();source.attempts=[{id:'history',sessionId:'session1',itemId:'q1',at:now,responseMs:1,selected:['a','c'],score:1,perfect:true,policy:'penalised',recall:null}];
+    for(let i=0;i<2;i++){const preview=await a.local.preview(source);expect(preview.conflicts).toHaveLength(0);await a.local.merge(source,{},preview.expected);await a.sync.sync(true);}
+    expect((await a.storage.load()).attempts).toHaveLength(1);expect([...a.cloud.rows.values()].filter(r=>r.entity==='attempts')).toHaveLength(1);
+  });
+  it('reveals dependent history conflicts after choosing to copy conflicting material',async()=>{
+    const a=device();await a.storage.restore(fixture());const source=structuredClone(await a.storage.load());const item=source.items.find(i=>i.kind==='mcq')!;if(item.kind==='mcq')item.question='A corrected question';
+    const first=await a.local.preview(source);expect(first.conflicts.map(c=>c.key)).toContain('items:q1');
+    const choices={'items:q1':'copy' as const};const second=await a.local.preview(source,choices);expect(second.conflicts.map(c=>c.key)).toContain('sessions:session1');
+    await a.local.merge(source,{...choices,'sessions:session1':'copy'},second.expected);expect((await a.storage.load()).items).toHaveLength(3);expect((await a.storage.load()).sessions).toHaveLength(2);
+  });
+  it('reuses copied sessions and immutable history when restoring a conflicting backup again',async()=>{
+    const a=device();const original=fixture();original.attempts=[{id:'a1',sessionId:'session1',itemId:'q1',at:now,responseMs:1,selected:['a','c'],score:1,perfect:true,policy:'penalised',recall:null}];await a.storage.restore(original);
+    const incoming=structuredClone(await a.storage.load());const item=incoming.items.find(i=>i.kind==='mcq')!;if(item.kind==='mcq')item.question='Corrected content';
+    const choices={'items:q1':'copy' as const,'sessions:session1':'copy' as const,'attempts:a1':'copy' as const};
+    for(let i=0;i<2;i++){const preview=await a.local.preview(incoming,choices);await a.local.merge(incoming,choices,preview.expected);}
+    const library=await a.storage.load();expect(library.items).toHaveLength(3);expect(library.sessions).toHaveLength(2);expect(library.attempts).toHaveLength(2);
+  });
+});

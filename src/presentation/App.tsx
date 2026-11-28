@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { IonApp, IonContent, IonFooter, IonHeader, IonIcon, IonPage, IonToolbar } from '@ionic/react';
 import { homeOutline, libraryOutline, statsChartOutline, settingsOutline, compassOutline, layersOutline, documentTextOutline, flashOutline } from 'ionicons/icons';
 import { useRegisterSW } from 'virtual:pwa-register/react';
@@ -28,7 +28,7 @@ function PwaStatus({ studying, busy }: { studying: boolean; busy: boolean }) {
   return offlineReady && !studying ? <aside className="pwa-banner" role="status"><span>StudyCompass is ready for offline use.</span><button onClick={() => setOfflineReady(false)}>Dismiss</button></aside> : null;
 }
 
-export function App({ storage, device }: { storage: StudyStorage; device: Device }) {
+export function App({ storage, device, account, status, restoreAccount, showAccount = false }: { storage: StudyStorage; device: Device; account?: ReactNode; status?: ReactNode; restoreAccount?: (source: LibraryData) => void; showAccount?: boolean }) {
   const [library, setLibrary] = useState<LibraryData>(emptyLibrary);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -36,6 +36,7 @@ export function App({ storage, device }: { storage: StudyStorage; device: Device
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [screen, setScreen] = useState<Screen>('home');
+  useEffect(() => { if (showAccount) setScreen('settings'); }, [showAccount]);
   const [activeId, setActiveId] = useState('');
   const [filter, setFilter] = useState<Filter>(defaultFilter);
   const [policy, setPolicy] = useState<Policy>('penalised');
@@ -46,15 +47,22 @@ export function App({ storage, device }: { storage: StudyStorage; device: Device
   const [persistent, setPersistent] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const content = useRef<HTMLIonContentElement>(null);
+  const accountRequested = useRef(showAccount);
+  accountRequested.current = showAccount;
 
   const refresh = useCallback(async () => { setLibrary(await storage.load()); }, [storage]);
+  useEffect(() => {
+    let active = true;
+    const off = storage.subscribe?.(() => { void storage.load().then(data => { if (active) setLibrary(data); }).catch(() => {}); });
+    return () => { active = false; off?.(); };
+  }, [storage]);
   useEffect(() => {
     let cancelled = false;
     void storage.load().then(data => {
       if (cancelled) return;
       setLibrary(data); setReady(true);
       const resume = data.sessions.filter(s => s.status === 'active').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-      if (resume) { setActiveId(resume.id); setScreen('session'); }
+      if (resume && !accountRequested.current) { setActiveId(resume.id); setScreen('session'); }
     }).catch(e => { if (!cancelled) { setError(`Local storage could not open: ${e instanceof Error ? e.message : 'Unknown error'}. Close other StudyCompass windows and reload. Your data has not been reset.`); } });
     void device.persistenceStatus().then(setPersistent).catch(() => {});
     return () => { cancelled = true; };
@@ -161,6 +169,7 @@ export function App({ storage, device }: { storage: StudyStorage; device: Device
     <IonHeader className="ion-no-border"><IonToolbar><div className="app-header"><button className="brand" onClick={() => navigate('home')} aria-label="StudyCompass home"><span className="brand-mark"><IonIcon icon={compassOutline} /></span><span>Study<span className="brand-light">Compass</span></span></button><span className="connection"><span className={`connection-dot ${online ? '' : 'offline'}`} />{online ? 'On your device' : 'Offline'}</span></div></IonToolbar></IonHeader>
     <IonContent ref={content}><main className={`shell ${screen === 'session' ? 'session-shell' : ''}`}>
       {!Capacitor.isNativePlatform() && <PwaStatus studying={screen === 'session'} busy={busy} />}
+      {status}
       {error && <div className="error-box global-message" role="alert"><strong>Couldn’t complete that action.</strong><p>{error}</p><button onClick={() => ready ? setError('') : window.location.reload()}>{ready ? 'Dismiss' : 'Reload'}</button></div>}
       {notice && <div className="notice global-message" role="status"><span>{notice}</span><button className="text-button" onClick={() => setNotice('')}>Dismiss</button></div>}
       {!ready ? <div className="empty"><h1>Opening your study space…</h1><p className="muted">Your library stays on this device.</p></div> : <>
@@ -184,12 +193,13 @@ export function App({ storage, device }: { storage: StudyStorage; device: Device
       }} onReveal={() => amend({ revealed: true })} onSubmit={submit} onNext={() => void run(() => saveSession(nextQuestion(session, library.items, device.now()), session))} onRate={rate} onBookmark={bookmark} onFinish={() => void run(() => finishExam(session))} />}
       {screen === 'progress' && <Progress library={library} filter={filter} setFilter={setFilter} now={now} onResume={s => { setActiveId(s.id); setNotice(''); setScreen('session'); }} />}
       {screen === 'settings' && <div className="page-stack narrow"><div><p className="eyebrow">MAKE YOURSELF AT HOME</p><h1>Settings & safekeeping</h1><p className="muted">A personal study space. No account needed.</p></div>
+        {account}
         <section className="panel"><h2>Appearance</h2><label>Colour mode<select value={theme} disabled={busy} onChange={e => void run(() => storage.preferences({ id: 'preferences', theme: e.target.value as 'system' | 'light' | 'dark' }))}><option value="system">Match device</option><option value="light">Light</option><option value="dark">Dark</option></select></label></section>
         <section className="panel page-stack"><div><h2>Keep a copy of your progress</h2><p className="muted">A JSON backup includes every subject, deck, attempt, bookmark and saved session. Save copies regularly and before moving devices or clearing browser data.</p></div><button className="primary" disabled={busy} onClick={() => void run(async () => { await device.download(`studycompass-backup-${device.now().slice(0, 10)}.json`, createBackup(await storage.load(), device.now()), 'application/json'); setNotice('Backup download started. Keep the file somewhere safe.'); })}>Download full backup</button>
-          <label className="file-label">Choose backup to restore<input type="file" accept=".json,application/json" disabled={busy} onChange={e => { const file = e.target.files?.[0]; e.currentTarget.value = ''; if (file) void run(async () => { setBackup(null); setBackup(parseBackup(await device.readText(file))); }); }} /></label>
+          <label className="file-label">Choose backup to restore<input type="file" accept=".json,application/json" disabled={busy} onChange={e => { const file = e.target.files?.[0]; e.currentTarget.value = ''; if (file) void run(async () => { setBackup(null); const source = parseBackup(await device.readText(file)); if (restoreAccount) restoreAccount(source); else setBackup(source); }); }} /></label>
           {backup && <div className="notice"><h3>Backup ready to merge</h3><p>{backup.subjects.length} subjects · {backup.decks.length} decks · {backup.items.length} items · {backup.attempts.length} attempts</p><p>Missing records are added. Existing local records and progress take priority. Conflicting item or attempt IDs stop the merge safely.</p><div className="button-row"><button className="primary" disabled={busy} onClick={() => void run(async () => { await storage.restore(backup); setBackup(null); setNotice('Backup merged. Your existing local progress was preserved.'); })}>Merge backup</button><button onClick={() => setBackup(null)}>Cancel</button></div></div>}
         </section>
-        <section className="panel page-stack"><div><h2>Offline & local storage</h2><p className="muted">Study material never leaves this device through the app. Private browsing, clearing website data, device loss and storage eviction can remove it. A backup is your portable copy.</p><p>{persistent ? 'Persistent storage is enabled on this browser.' : 'Persistent storage is not confirmed on this browser.'}</p></div><button disabled={busy} onClick={() => void run(async () => { const granted = await device.requestPersistence(); setPersistent(granted); setNotice(granted ? 'Persistent storage granted.' : 'This browser has not granted persistent storage. Keep regular backups.'); })}>Request persistent storage</button></section>
+        <section className="panel page-stack"><div><h2>Offline & local storage</h2><p className="muted">Guest material stays on this device. When signed in, account material synchronises with your private cloud account. Private browsing, clearing website data, device loss and storage eviction can remove local copies. Keep independent backups. On a shared device, sign out when finished; browser storage is not encrypted.</p><p>{persistent ? 'Persistent storage is enabled on this browser.' : 'Persistent storage is not confirmed on this browser.'}</p></div><button disabled={busy} onClick={() => void run(async () => { const granted = await device.requestPersistence(); setPersistent(granted); setNotice(granted ? 'Persistent storage granted.' : 'This browser has not granted persistent storage. Keep regular backups.'); })}>Request persistent storage</button></section>
         <section className="panel"><h2>Install on iPhone</h2><p className="muted">Open the deployed HTTPS address in Safari. Tap Share, then Add to Home Screen. Open StudyCompass from its icon, wait for “ready for offline use”, then import your decks. Keep the same address when returning to your library.</p><p className="meta">StudyCompass 0.1.0 · Milestone 01</p></section>
       </div>}
       </>}

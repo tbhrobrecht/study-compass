@@ -1,0 +1,104 @@
+import { execFileSync } from 'node:child_process';
+import { createClient } from '@supabase/supabase-js';
+import { expect, test, type Page } from '@playwright/test';
+import { assertLocalAccountBuild } from '../tests/support/build-target';
+import { createBackup } from '../src/domain/backup';
+import { emptyLibrary } from '../src/domain/model';
+import { fixture } from '../tests/fixtures';
+
+test.skip(process.env.STUDYCOMPASS_SUPABASE_TEST !== '1', 'Opt-in isolated local Supabase browser tests');
+const nav=async(page:Page,name:string)=>page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name,exact:true}).click();
+const account=(page:Page)=>page.getByRole('region',{name:'Account settings'});
+async function login(page:Page,email:string,password:string){await nav(page,'Settings');await account(page).getByLabel('Email',{exact:true}).fill(email);await account(page).getByLabel('Password',{exact:true}).fill(password);await account(page).getByRole('button',{name:'Sign in',exact:true}).click();await expect(page.getByLabel('Account sync status')).toContainText(email);}
+
+async function localBackend(page:Page){
+  const status=JSON.parse(process.env.STUDYCOMPASS_TEST_STATUS ?? (process.platform==='win32'?execFileSync('cmd.exe',['/d','/s','/c','npx.cmd --yes supabase@3.4.0 status --output json'],{encoding:'utf8',stdio:['ignore','pipe','pipe']}):execFileSync('npx',['--yes','supabase@3.4.0','status','--output','json'],{encoding:'utf8',stdio:['ignore','pipe','pipe']})));
+  if(status.API_URL!=='http://127.0.0.1:54331')throw new Error('Refusing non-local test project');
+  const target=await page.request.get('/build-target.json',{maxRedirects:0});
+  if(target.status()!==200)throw new Error('Missing local build target metadata. Rebuild before running account tests.');
+  assertLocalAccountBuild(await target.json());
+  const options={auth:{persistSession:false,autoRefreshToken:false},global:{fetch:((input,init)=>fetch(input,{...init,signal:AbortSignal.timeout(10000)})) as typeof fetch}};
+  const admin=createClient(status.API_URL,status.SERVICE_ROLE_KEY,options);
+  const publicClient=createClient(status.API_URL,status.ANON_KEY,options);
+  return {status,admin,publicClient};
+}
+
+test('registration, explicit guest merge, two devices, offline replay, persistent login and account isolation',async({page,context,browser},testInfo)=>{
+  test.setTimeout(180000);
+  page.setDefaultTimeout(20000);
+  page.on('requestfailed',request=>console.log('Failed browser request:',new URL(request.url()).pathname,request.failure()?.errorText));
+  const {status,admin,publicClient}=await localBackend(page);
+  const suffix=crypto.randomUUID();const email=`browser-${suffix}@example.test`;const other=`other-${email}`;const password=`Test-${suffix}-Aa1!`;const ids:string[]=[];
+  const second=await browser.newContext({baseURL:'http://127.0.0.1:4173',viewport:page.viewportSize()});
+  try{
+    await page.goto('/');await page.getByRole('button',{name:'Try the example deck'}).click();await nav(page,'Settings');
+    await account(page).getByRole('button',{name:'Register instead'}).click();await account(page).getByLabel('Email',{exact:true}).fill(email);await account(page).getByLabel('Password',{exact:true}).fill(password);await account(page).getByRole('button',{name:'Create account',exact:true}).click();
+    await expect(page.getByLabel('Account sync status')).toContainText(email);
+    console.log('Browser registered; downloading account.');
+    const signed=await publicClient.auth.signInWithPassword({email,password});ids.push(signed.data.user!.id);
+    await nav(page,'Settings');await expect.poll(async()=>account(page).getByRole('alert').allTextContents()).toEqual([]);await account(page).getByRole('button',{name:'Review local library merge'}).click();
+    await page.getByRole('dialog',{name:'Review library merge'}).getByRole('button',{name:'Confirm merge'}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);await expect(page.getByLabel('Account sync status')).toContainText('Up to date · 0 pending',{timeout:30000});
+    await nav(page,'Study');await expect(page.getByRole('button',{name:'Start Quick Practice'})).toBeEnabled();
+    const phone=await second.newPage();await phone.goto('/');await login(phone,email,password);await expect(phone.getByRole('button',{name:'Start Quick Practice'})).toBeEnabled();
+    await page.reload();await expect(page.getByLabel('Account sync status')).toContainText(email);await expect(page.getByRole('button',{name:'Start Quick Practice'})).toBeEnabled();
+    await context.setOffline(true);await page.getByRole('button',{name:'Start Quick Practice'}).click();await page.locator('.answer').first().click();await page.getByRole('button',{name:'Check answer'}).click();await expect(page.locator('.feedback')).toBeVisible();await expect(page.getByLabel('Account sync status')).toContainText('Offline');
+    await context.setOffline(false);await expect(page.getByLabel('Account sync status')).toContainText('Up to date · 0 pending',{timeout:30000});
+    await phone.getByRole('button',{name:'Sync now',exact:true}).click();await nav(phone,'Progress');await expect(phone.getByText('Total reviews',{exact:true}).locator('..')).toContainText('1');
+    await nav(phone,'Settings');await account(phone).getByRole('button',{name:'Sign out on this device'}).click();await expect(phone.getByRole('button',{name:'Try the example deck'})).toBeVisible();await expect(phone.getByLabel('Account sync status')).toHaveCount(0);
+    const created=await admin.auth.admin.createUser({email:other,password,email_confirm:true});ids.push(created.data.user!.id);await login(phone,other,password);await expect(phone.getByRole('button',{name:'Try the example deck'})).toBeVisible();
+    await nav(page,'Settings');await page.screenshot({path:testInfo.outputPath('account-settings.png'),fullPage:true});
+    const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Download full backup'}).click();const backup=await downloadPromise;await page.getByLabel('Choose backup to restore').setInputFiles((await backup.path())!);await page.getByRole('dialog',{name:'Review library merge'}).getByRole('button',{name:'Confirm merge'}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
+    const sibling=await context.newPage();await sibling.goto('/');await expect(sibling.getByLabel('Account sync status')).toContainText(email);
+    await account(page).getByRole('button',{name:'Sign out on this device'}).click();await expect(sibling.getByRole('button',{name:'Try the example deck'})).toBeVisible();
+    await nav(page,'Settings');await account(page).getByLabel('Email',{exact:true}).fill(email);await account(page).getByRole('button',{name:'Reset password',exact:true}).click();
+    let messageId='';await expect.poll(async()=>{const mail=await page.request.get(`http://127.0.0.1:54334/api/v1/search?query=${encodeURIComponent(`to:${email}`)}`);const messages=await mail.json();messageId=messages.messages?.find((m:{Subject:string})=>/reset/i.test(m.Subject))?.ID??'';return !!messageId;}).toBe(true);
+    const mail=await(await page.request.get(`http://127.0.0.1:54334/api/v1/message/${messageId}`)).json();const link=mail.HTML.match(/href="([^"]+)"/)?.[1]?.replace(/&amp;/g,'&');expect(new URL(link).origin).toBe(status.API_URL);
+    await page.goto(link);await expect(account(page).getByRole('heading',{name:'Choose your new password'})).toBeVisible();const changedPassword=`Changed-${password}`;await account(page).getByLabel('New password',{exact:true}).fill(changedPassword);await account(page).getByRole('button',{name:'Update password',exact:true}).click();await expect(account(page).getByText('Password updated.',{exact:true})).toBeVisible();expect((await publicClient.auth.signInWithPassword({email,password:changedPassword})).error).toBeNull();await sibling.close();
+    await account(page).locator('summary').filter({hasText:/^Delete account$/}).click();await account(page).getByLabel('Current password',{exact:true}).fill(changedPassword);await account(page).getByLabel('Type DELETE to confirm',{exact:true}).fill('DELETE');await account(page).getByRole('button',{name:'Permanently delete account',exact:true}).click();await expect(page.getByRole('button',{name:'Try the example deck'})).toBeVisible();
+    expect((await admin.from('study_items').select('*').eq('owner_id',ids[0])).data).toEqual([]);expect((await admin.auth.admin.getUserById(ids[1])).data.user?.id).toBe(ids[1]);
+  }catch(error){console.log('Account screen errors:',await page.getByRole('alert').allTextContents().catch(()=>[]));throw error;}finally{
+    await context.setOffline(false);await second.close();
+    // Recover the ID even if an assertion failed immediately after registration.
+    if(!ids.length){const signed=await publicClient.auth.signInWithPassword({email,password});if(signed.data.user)ids.push(signed.data.user.id);}
+    for(const id of ids)await admin.auth.admin.deleteUser(id);
+  }
+});
+
+test.describe('full-size account restore',()=>{
+  // Keep fault-injected RPCs visible to Playwright routing. The account journey
+  // above and study/real-material suites also run with service workers enabled.
+  test.use({serviceWorkers:'block'});
+  test('recovers a timed-out 336-question upload and downloads it in a fresh context',async({page,browser})=>{
+    test.setTimeout(240000);
+    page.setDefaultTimeout(20000);
+    const {status,admin}=await localBackend(page);
+    const suffix=crypto.randomUUID();const email=`bulk-browser-${suffix}@example.test`;const password=`Test-${suffix}-Aa1!`;
+    const created=await admin.auth.admin.createUser({email,password,email_confirm:true});expect(created.error).toBeNull();const id=created.data.user!.id;
+    const second=await browser.newContext({baseURL:'http://127.0.0.1:4173',viewport:page.viewportSize(),serviceWorkers:'block'});
+    try{
+      await page.goto('/');await login(page,email,password);await nav(page,'Settings');
+      let timedOut=false;const batches:number[]=[];
+      await page.route(`${status.API_URL}/rest/v1/rpc/study_sync_push`,async route=>{
+        const operations=route.request().postDataJSON().p_operations;
+        if(operations[0]?.entity==='items'){
+          batches.push(operations.length);
+          if(!timedOut){timedOut=true;await route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({code:'57014',message:'Synthetic statement timeout'})});return;}
+        }
+        await route.continue();
+      });
+      const source=fixture();const library={...emptyLibrary(),subjects:source.subjects,decks:source.decks.map(d=>({...d,lectureId:null})),items:Array.from({length:336},(_,i)=>({...structuredClone(source.items[0]),id:`browser-bulk-${i}`,question:`Synthetic browser question ${i}`}))};
+      await page.getByLabel('Choose backup to restore').setInputFiles({name:'synthetic-bulk.json',mimeType:'application/json',buffer:Buffer.from(createBackup(library,new Date().toISOString()))});
+      await page.getByRole('dialog',{name:'Review library merge'}).getByRole('button',{name:'Confirm merge'}).click();
+      await expect(page.getByRole('dialog')).toHaveCount(0,{timeout:30000});
+      await expect.poll(()=>batches.slice(0,2),{timeout:30000}).toEqual([50,25]);
+      // Native IndexedDB persistence is slower in Windows WebKit. Require
+      // actual completion and material counts, not the initial idle snapshot.
+      await expect(page.getByLabel('Account sync status')).toContainText('Up to date · 0 pending',{timeout:90000});
+      await nav(page,'Library');await expect(page.getByText('336 items',{exact:true}).first()).toBeVisible();
+      const phone=await second.newPage();await phone.goto('/');await login(phone,email,password);await nav(phone,'Library');
+      await expect(phone.getByText('336 items',{exact:true}).first()).toBeVisible({timeout:90000});
+      await expect(phone.getByLabel('Account sync status')).toContainText('Up to date · 0 pending',{timeout:30000});
+    }finally{try{await second.close();}finally{expect((await admin.auth.admin.deleteUser(id)).error).toBeNull();}}
+  });
+});

@@ -15,12 +15,18 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:supabase": "node scripts/test-supabase.mjs",
+    "test:e2e:accounts": "node scripts/test-supabase.mjs --browser",
+    "prepare:deployment": "node scripts/prepare-deployment.mjs",
+    "test:bootstrap": "npm run prepare:deployment && node scripts/check-bootstrap.mjs",
+    "test:release": "node scripts/check-release-build.mjs",
     "check": "npm run typecheck && npm run lint && npm test && npm run build && npm run test:e2e",
     "cap:sync": "cap sync"
   },
   "dependencies": {
     "@capacitor/core": "7.4.4",
     "@ionic/react": "8.7.9",
+    "@supabase/supabase-js": "2.119.2",
     "dexie": "4.2.1",
     "ionicons": "8.0.13",
     "papaparse": "5.5.3",

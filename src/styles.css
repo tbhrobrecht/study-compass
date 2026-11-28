@@ -174,3 +174,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
   .button-row > button { flex-grow: 1; }.two-columns { gap: 12px; }.count-badge { font-size: .75rem; }.reveal-zone { min-height: 150px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; } }
+/* Account controls retain the existing touch sizes and palette. */
+.sync-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .5rem 0; font-size: .8rem; overflow-wrap: anywhere; }
+.conflict-data { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; font-size: .8rem; }
+.merge-overlay { position: fixed; inset: 0; z-index: 10000; background: #102a27b3; display: grid; place-items: center; padding: 1rem; }
+.merge-dialog { max-width: 44rem; width: 100%; max-height: 90dvh; overflow: auto; }

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  "project_id": "study-compass-auth-sync",
+  "api": {
+    "port": 54331,
+    "schemas": [
+      "public"
+    ],
+    "max_rows": 1000,
+    "extra_search_path": [
+      "public",
+      "extensions"
+    ],
+    "enabled": true
+  },
+  "db": {
+    "port": 54332,
+    "shadow_port": 54330,
+    "major_version": 17,
+    "migrations": {
+      "enabled": true
+    },
+    "seed": {
+      "enabled": false
+    }
+  },
+  "realtime": {
+    "enabled": false
+  },
+  "studio": {
+    "enabled": false
+  },
+  "local_smtp": {
+    "port": 54334,
+    "enabled": true
+  },
+  "storage": {
+    "enabled": false
+  },
+  "analytics": {
+    "enabled": false
+  },
+  "edge_runtime": {
+    "policy": "per_worker",
+    "inspector_port": 8084,
+    "enabled": true
+  },
+  "auth": {
+    "enable_signup": true,
+    "jwt_expiry": 3600,
+    "additional_redirect_urls": [
+      "http://localhost:5173/",
+      "http://127.0.0.1:4173/",
+      "https://tbhrobrecht.github.io/study-compass/"
+    ],
+    "email": {
+      "enable_confirmations": false,
+      "double_confirm_changes": true,
+      "enable_signup": true
+    },
+    "minimum_password_length": 12,
+    "site_url": "http://127.0.0.1:5173/",
+    "enabled": true
+  },
+  "functions": {
+    "delete-account": {
+      "verify_jwt": false
+    }
+  }
+}

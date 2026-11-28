@@ -1,0 +1,95 @@
+import { execFileSync } from 'node:child_process';
+import { beforeAll, afterAll, describe, expect, it } from 'vitest';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { DexieStorage, StudyDatabase } from '../src/storage/dexie';
+import { SupabaseAuth } from '../src/platform/supabase-auth';
+import { SupabaseCloud } from '../src/platform/supabase-cloud';
+import { SyncLocal } from '../src/sync/local';
+import { SyncCoordinator } from '../src/sync/coordinator';
+import { normaliseRecord, tables, type Operation } from '../src/domain/sync';
+import { fixture, now } from './fixtures';
+import { emptyLibrary } from '../src/domain/model';
+
+// Opt-in: this suite can create/delete ONLY disposable users on the isolated
+// project. The administrative key stays in this Node test process, never Vite.
+describe.skipIf(process.env.STUDYCOMPASS_SUPABASE_TEST !== '1')('real local Supabase auth, RLS and sync',()=>{
+  let url:string;let key:string;let admin:SupabaseClient;let a:SupabaseClient;let b:SupabaseClient;let anon:SupabaseClient;
+  const ids:string[]=[];const stores:DexieStorage[]=[];const auths:SupabaseAuth[]=[];const runners:SyncCoordinator[]=[];
+  const suffix=crypto.randomUUID();const email=`studycompass-${suffix}@example.test`;const password=`Test-${suffix}-Aa1!`;
+  beforeAll(async()=>{
+    const status=JSON.parse(process.platform==='win32'?execFileSync('cmd.exe',['/d','/s','/c','npx.cmd --yes supabase@3.4.0 status --output json'],{encoding:'utf8',stdio:['ignore','pipe','pipe']}):execFileSync('npx',['--yes','supabase@3.4.0','status','--output','json'],{encoding:'utf8',stdio:['ignore','pipe','pipe']}));
+    if(status.API_URL!=='http://127.0.0.1:54331')throw new Error('Refusing non-local test project');url=status.API_URL;key=status.PUBLISHABLE_KEY??status.ANON_KEY;
+    const options={auth:{persistSession:false,autoRefreshToken:false}};admin=createClient(url,status.SERVICE_ROLE_KEY,options);a=createClient(url,key,options);b=createClient(url,key,options);anon=createClient(url,key,options);
+    const signup=await a.auth.signUp({email,password});expect(signup.error?.message).toBeUndefined();ids.push(signup.data.user!.id);
+    const other=await b.auth.signUp({email:`other-${email}`,password});expect(other.error?.message).toBeUndefined();ids.push(other.data.user!.id);
+  },120000);
+  afterAll(async()=>{runners.forEach(r=>r.stop());auths.forEach(a=>a.dispose());for(const s of stores)await s.db.delete();if(admin)for(const id of ids)await admin.auth.admin.deleteUser(id);});
+  const op=(entity:string,id:string,data:unknown,version=0,opId=crypto.randomUUID())=>({op_id:opId,entity,id,data,base_version:version});
+  it('enforces ownership, denies anonymous reads and direct writes, and rejects cross-owner foreign references',async()=>{
+    const put=await a.rpc('study_sync_push',{p_operations:[op('subjects','private',{id:'private',name:'Private A'})]});expect(put.error?.message).toBeUndefined();
+    const visible=await a.from('study_subjects').select('*');expect(visible.data?.some(r=>r.id==='private')).toBe(true);
+    const hidden=await b.from('study_subjects').select('*').eq('owner_id',ids[0]);expect(hidden.data).toEqual([]);
+    expect((await anon.rpc('study_sync_pull',{p_after:0,p_limit:200})).error).not.toBeNull();
+    expect((await anon.from('study_subjects').select('*')).error).not.toBeNull();
+    expect((await b.from('study_subjects').insert({owner_id:ids[0],id:'hack',data:{id:'hack',name:'Hack'}})).error).not.toBeNull();
+    const attack=await b.rpc('study_sync_push',{p_operations:[op('decks','attack',{id:'attack',subjectId:'private',lectureId:null,name:'Attack',createdAt:now})]});expect(attack.error).not.toBeNull();
+    const own=await b.rpc('study_sync_pull',{p_after:0,p_limit:200});expect(own.data).toEqual([]);
+  });
+  it('validates payloads, idempotency, immutable material, and server versions',async()=>{
+    expect((await a.rpc('study_sync_pull',{p_after:0,p_limit:null})).error).not.toBeNull();
+    expect((await a.rpc('study_sync_pull',{p_after:null,p_limit:200})).error).not.toBeNull();
+    expect((await a.rpc('study_sync_push',{p_operations:null})).error).not.toBeNull();
+    const source=fixture();const operations=tables.flatMap(entity=>source[entity].map(row=>op(entity,row.id,normaliseRecord(entity,row))));
+    const initial=await a.rpc('study_sync_push',{p_operations:operations});expect(initial.error?.message).toBeUndefined();
+    const repeated=await a.rpc('study_sync_push',{p_operations:operations});expect(repeated.error?.message).toBeUndefined();expect(repeated.data.every((r:{status:string})=>r.status==='unchanged')).toBe(true);
+    const stale=await a.rpc('study_sync_push',{p_operations:[op('subjects','s1',{id:'s1',name:'Stale'},0)]});expect(stale.data?.[0].status).toBe('conflict');
+    const immutable=await a.rpc('study_sync_push',{p_operations:[op('items','q1',{...source.items[0],question:'Different'},1)]});expect(immutable.data?.[0].status).toBe('conflict');
+    const reused=await a.rpc('study_sync_push',{p_operations:[{...operations[0],data:{id:operations[0].id,name:'Changed receipt'}}]});expect(reused.error).not.toBeNull();
+    const invalid=await a.rpc('study_sync_push',{p_operations:[op('subjects','invalid',{id:'invalid'})]});expect(invalid.error).not.toBeNull();
+    const unversioned=await a.rpc('study_sync_push',{p_operations:[{...op('subjects','s1',{id:'s1',name:'Bypass'}),base_version:null}]});expect(unversioned.error).not.toBeNull();
+    const badScore=await a.rpc('study_sync_push',{p_operations:[op('attempts','bad-score',{id:'bad-score',sessionId:'session1',itemId:'q1',at:now,responseMs:1,selected:['a'],score:1,perfect:true,policy:'penalised',recall:null})]});expect(badScore.error).not.toBeNull();
+    for(const table of ['study_subjects','study_lectures','study_decks','study_items','study_sessions','study_session_items','study_attempts','study_bookmarks','study_settings'])expect((await b.from(table).select('*').eq('owner_id',ids[0])).data).toEqual([]);
+    expect((await a.from('study_sync_receipts').select('*')).error).not.toBeNull();
+  });
+  it('runs initial download, offline replay, duplicate import and independent device attempts through real RPCs',async()=>{
+    const devices=[];
+    for(let i=0;i<2;i++){
+      const map=new Map<string,string>();const auth=new SupabaseAuth({url,publishableKey:key,redirectUrl:'http://127.0.0.1:4173/'},{getItem:k=>map.get(k)??null,setItem:(k,v)=>{map.set(k,v);},removeItem:k=>{map.delete(k);}});auths.push(auth);await auth.start();await auth.signIn(email,password);
+      const storage=new DexieStorage(new StudyDatabase(`real-supabase-${crypto.randomUUID()}`),true);stores.push(storage);const local=new SyncLocal(storage);const cloud=new SupabaseCloud({url,publishableKey:key,redirectUrl:'http://127.0.0.1:4173/'},auth,ids[0]);const sync=new SyncCoordinator(local,cloud);runners.push(sync);devices.push({storage,local,cloud,sync});await sync.sync(true);expect(sync.getSnapshot().error).toBeNull();
+    }
+    const [laptop,phone]=devices;expect((await phone.storage.load()).items).toHaveLength(2);
+    for(const [index,d]of devices.entries()){const session=(await d.storage.load()).sessions[0];await d.storage.commitSession({...session,revision:session.revision+1,answered:true,selected:['a','c']},session.revision,[{id:`real-attempt-${index}`,sessionId:session.id,itemId:'q1',at:now,responseMs:5,selected:['a','c'],score:1,perfect:true,policy:'penalised',recall:null}]);}
+    phone.sync.setOnline(false);await phone.sync.sync();expect((await phone.local.status()).pending).toBeGreaterThan(0);
+    await laptop.sync.sync(true);phone.sync.setOnline(true);await phone.sync.sync(true);await laptop.sync.sync(true);
+    expect((await laptop.storage.load()).attempts).toHaveLength(2);expect((await phone.storage.load()).attempts).toHaveLength(2);
+    // A transport retry after a server commit must not duplicate history.
+    const first=(await a.from('study_attempts').select('*')).data!;expect(first).toHaveLength(2);
+    const canonical=op('items','canonical-copy',{...fixture().items[0],id:'canonical-copy'});const duplicate=await a.rpc('study_sync_push',{p_operations:[canonical]});expect(duplicate.data?.[0]).toMatchObject({status:'duplicate',record:{id:'q1'}});
+    expect((await a.from('study_items').select('*')).data).toHaveLength(2);
+    const operations:Operation[]=await phone.local.pending();if(operations.length)expect(operations.every(o=>o.entity==='sessions')).toBe(true);
+  });
+  it('uploads a 336-question library and downloads it on a fresh device',async()=>{
+    const bulkEmail=`bulk-${email}`;
+    const account=await admin.auth.admin.createUser({email:bulkEmail,password,email_confirm:true});
+    expect(account.error).toBeNull();const accountId=account.data.user!.id;ids.push(accountId);
+    const devices=[];
+    for(let i=0;i<2;i++){
+      const map=new Map<string,string>();const auth=new SupabaseAuth({url,publishableKey:key,redirectUrl:'http://127.0.0.1:4173/'},{getItem:k=>map.get(k)??null,setItem:(k,v)=>{map.set(k,v);},removeItem:k=>{map.delete(k);}});auths.push(auth);await auth.start();await auth.signIn(bulkEmail,password);
+      const storage=new DexieStorage(new StudyDatabase(`bulk-supabase-${crypto.randomUUID()}`),true);stores.push(storage);const local=new SyncLocal(storage);const cloud=new SupabaseCloud({url,publishableKey:key,redirectUrl:'http://127.0.0.1:4173/'},auth,accountId);const sync=new SyncCoordinator(local,cloud);runners.push(sync);devices.push({storage,local,sync});
+    }
+    const source=fixture();const library={...emptyLibrary(),subjects:source.subjects,decks:source.decks.map(d=>({...d,lectureId:null})),items:Array.from({length:336},(_,i)=>({...structuredClone(source.items[0]),id:`bulk-${i}`,question:`Synthetic question ${i}`,metadata:{source:'Synthetic regression fixture'}}))};
+    const [laptop,phone]=devices;await laptop.storage.restore(library);await laptop.sync.sync(true);
+    expect(laptop.sync.getSnapshot().error).toBeNull();expect((await laptop.local.status()).pending).toBe(0);
+    await phone.sync.sync(true);expect(phone.sync.getSnapshot().error).toBeNull();expect((await phone.storage.load()).items).toEqual((await laptop.storage.load()).items);
+  });
+  it('supports password reset and deletes only the authenticated user with all owned cloud rows',async()=>{
+    const reset=await a.auth.resetPasswordForEmail(email,{redirectTo:'http://127.0.0.1:4173/'});expect(reset.error).toBeNull();
+    const token=(await a.auth.getSession()).data.session!.access_token;
+    const unauthorised=await fetch(`${url}/functions/v1/delete-account`,{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:'{}'});expect(unauthorised.status).toBe(401);
+    const forbiddenOrigin=await fetch(`${url}/functions/v1/delete-account`,{method:'OPTIONS',headers:{Origin:'https://untrusted.example'}});expect(forbiddenOrigin.status).toBe(403);
+    const oversized=await fetch(`${url}/functions/v1/delete-account`,{method:'POST',headers:{apikey:key,Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({password:'x'.repeat(5000)})});expect(oversized.status).toBe(413);
+    const bad=await fetch(`${url}/functions/v1/delete-account`,{method:'POST',headers:{apikey:key,Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({password:'wrong'})});expect(bad.status).toBe(401);
+    const good=await fetch(`${url}/functions/v1/delete-account`,{method:'POST',headers:{apikey:key,Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({password})});expect(good.status).toBe(200);
+    expect((await admin.from('study_subjects').select('*').eq('owner_id',ids[0])).data).toEqual([]);expect((await admin.auth.admin.getUserById(ids[1])).data.user?.id).toBe(ids[1]);
+  },30000);
+});

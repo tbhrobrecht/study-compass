@@ -8,7 +8,10 @@ export function SessionView({ session, library, busy, now, onSelect, onReveal, o
   onRate: (rating: NonNullable<Attempt['recall']>) => void; onBookmark: (item: Item) => void; onExit: () => void; onFinish: () => void;
 }) {
   const item = library.items.find(i => i.id === session.queue[session.index]);
-  const attempts = library.attempts.filter(a => a.sessionId === session.id);
+  const history = library.attempts.filter(a => a.sessionId === session.id);
+  // A shared exam can contain independent submissions from two devices. Keep all
+  // history, but count each question once in the displayed exam result.
+  const attempts = session.mode === 'exam' ? [...new Map([...history].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).map(a => [a.itemId, a])).values()] : history;
   const isExam = session.mode === 'exam';
   const score = attempts.reduce((sum, a) => sum + a.score, 0);
   const mistakes = attempts.filter(a => !a.perfect);

@@ -1,5 +1,7 @@
 # Milestone roadmap
 
+Current next step: complete [guided Free hosted setup](production-setup.md), obtain actual Windows/iPhone and email-delivery acceptance, then publish the reviewed audit fixes only after explicit permission. The cloud integration is implemented locally; hosted readiness is not inferred from local tests.
+
 ## 01 — Application foundation (implemented)
 
 - React/TypeScript/Vite/Ionic shell, one-handed navigation, light/dark themes, safe-area layout and local examples.
@@ -34,4 +36,4 @@ Acceptance: successful Xcode build, physical-device test, storage migration roun
 
 ## Explicitly deferred
 
-Cloud sync, accounts, paid services, AI generation, social features, gamification and complex mathematical rendering are not needed for the personal offline objective. Legacy image binaries and old terminal typing/hint/stage modes are preserved only as source metadata where applicable; introduce those workflows only through a separately scoped milestone.
+Optional Supabase accounts and cloud sync are now implemented in the separately requested backend milestone; see [setup and validation](accounts-and-sync.md). Paid services, AI generation, social features, gamification and complex mathematical rendering remain deferred. Legacy image binaries and old terminal typing/hint/stage modes are preserved only as source metadata where applicable; introduce those workflows only through a separately scoped milestone.

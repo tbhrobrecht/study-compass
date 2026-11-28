@@ -1,6 +1,10 @@
 # Architecture
 
+Production hardening adds atomic sync confirmation, cloud dependency checks before upload, version-bound conflict choices, account-bound startup/deletion operations, and selection of later guest libraries ahead of already sealed recovery copies. See [the audited changes and schema upgrade](production-readiness.md).
+
 ## Boundaries
+
+Optional account/cloud boundaries, the PostgreSQL schema, security policies and synchronisation protocol are documented in [Accounts and cloud synchronisation](accounts-and-sync.md). Domain library and backup contracts remain unchanged. Dexie v3 adds durable outbox, inbox, versions, conflicts, cursor and migration/lease tables. Authenticated backups use a reviewed merge; guest backups retain their additive local rules.
 
 ```text
 Ionic React presentation
@@ -61,6 +65,6 @@ Restore validates first, then builds and validates an additive merged library in
 
 Vite PWA generates the manifest, service worker and Workbox precache. All compiled JS/CSS, static icons, manifest and example CSVs are cached locally. `clientsClaim` enables initial control after installation. Updates use the explicit prompt strategy; a waiting worker is activated only through Update app. This prevents unexpected reloads in sessions or unsaved forms. The update action is disabled on study screens. IndexedDB is separate from asset caches and is not cleared by updates.
 
-Service-worker setup is skipped inside a Capacitor native shell. Browser storage is tied to origin and installed-app context; transfer through JSON, never assume different origins can open the same IndexedDB database. The app uses no external requests for study operations. The static host sees normal asset requests; imported content is never uploaded by the application.
+Service-worker setup is skipped inside a Capacitor native shell. Browser storage is tied to origin and installed-app context; transfer through JSON, never assume different origins can open the same IndexedDB database. Guest study operations stay local. Configured accounts synchronise private account material through Supabase; the static host still serves only application assets.
 
 References: [Dexie versioning](https://dexie.org/docs/Version/Version.upgrade()), [Dexie transactions](https://dexie.org/docs/Dexie/Dexie.transaction()), [PWA update behavior](https://vite-pwa-org.netlify.app/guide/service-worker-strategies-and-behaviors), [Ionic React](https://ionicframework.com/docs/react/overview).

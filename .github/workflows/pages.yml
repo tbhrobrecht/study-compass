@@ -1,6 +1,13 @@
 name: Publish StudyCompass
 on:
   workflow_dispatch:
+    inputs:
+      account_mode:
+        description: Release mode
+        type: choice
+        options: [cloud, guest]
+        default: cloud
+        required: true
 permissions:
   contents: read
   pages: write
@@ -9,8 +16,11 @@ concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
+  validation:
+    uses: ./.github/workflows/ci.yml
   build:
-    runs-on: ubuntu-latest
+    needs: validation
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,13 +34,17 @@ jobs:
       - run: npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+          STUDYCOMPASS_REQUIRE_CLOUD: ${{ inputs.account_mode == 'cloud' }}
+          VITE_SUPABASE_URL: ${{ inputs.account_mode == 'cloud' && vars.VITE_SUPABASE_URL || '' }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.account_mode == 'cloud' && vars.VITE_SUPABASE_PUBLISHABLE_KEY || '' }}
+          VITE_AUTH_REDIRECT_URL: ${{ inputs.account_mode == 'cloud' && format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) || '' }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
   deploy:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
