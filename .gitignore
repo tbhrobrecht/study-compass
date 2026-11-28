@@ -11,3 +11,6 @@ android/
 .idea/
 .DS_Store
 *.log
+
+# Personal study libraries and backups must never enter source control or dist.
+local-data/

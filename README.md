@@ -102,6 +102,7 @@ Tests cover legacy CSV, malformed imports, Unicode/quoting, scoring, option mapp
 
 - [Architecture and data contracts](docs/architecture.md)
 - [CSV format reference and legacy compatibility](docs/csv-formats.md)
+- [First real subject validation and private import package](docs/real-material-validation.md)
 - [Native iOS migration](docs/native-ios.md)
 - [Milestone roadmap](docs/roadmap.md)
 - [Contributor instructions](AGENTS.md)
