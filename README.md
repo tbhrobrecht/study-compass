@@ -2,6 +2,8 @@
 
 A mobile-first, offline-first study app for short pockets of focus. Built for a personal iPhone workflow with React, TypeScript, Vite, Ionic React, Capacitor and Dexie/IndexedDB. No backend, account, analytics, external fonts or AI service is required.
 
+**Live app:** [tbhrobrecht.github.io/study-compass](https://tbhrobrecht.github.io/study-compass/). Open this address in Safari on your iPhone and add it to the Home Screen. Import a backup in the installed app to transfer your existing local library. See [deployment and phone setup](docs/deployment.md).
+
 ## Run on Windows
 
 Install Node.js 22.12+ (Node 22 LTS is recommended) and open PowerShell in this directory:
@@ -54,7 +56,7 @@ Storage is local and unencrypted. Private browsing, storage pressure, clearing s
 
 ## Deploy with free static hosting
 
-The build output in `dist/` is entirely static. Hosting serves application assets; it does not receive your imported study library. Keep your personal decks and backups out of public source control. No deployment was performed as part of this milestone.
+The build output in `dist/` is entirely static. Hosting serves application assets; it does not receive your imported study library. Keep your personal decks and backups out of public source control. The app is deployed through GitHub Pages; its first deployment is recorded in [deployment notes](docs/deployment.md).
 
 An optional, manually triggered GitHub Pages workflow is included at [.github/workflows/pages.yml](.github/workflows/pages.yml):
 
