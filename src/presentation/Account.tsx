@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AuthPort } from '../ports/auth';
 import type { Library } from '../domain/model';
 import type { MergeChoices } from '../domain/merge';
@@ -35,10 +35,10 @@ export function AccountPanel({ auth, runtime, sync, onGuest }: { auth: AuthPort;
     try { await action(); setPassword(''); } catch (e) { setError(e instanceof Error ? e.message : 'Please try again.'); }
     finally { setBusy(false); }
   };
-  return <section className="panel page-stack" aria-label="Account settings"><h2>Your account</h2>
-    {(error || state.error) && <p role="alert" className="error">{error || state.error}</p>}{message && <p role="status" className="notice">{message}</p>}
+  return <section className="panel account-panel" aria-label="Account settings"><h2>Your account</h2>
+    {(error || state.error) && <p role="alert" className="error-box">{error || state.error}</p>}{message && <p role="status" className="notice">{message}</p>}
     {!state.user ? <><p className="muted">Sign in to keep your library and progress together across devices. Your guest library stays safe until you choose to merge it.</p>
-      <form className="page-stack" onSubmit={e => { e.preventDefault(); void run(async () => { if (mode === 'login') await auth.signIn(email, password); else { const result = await auth.signUp(email, password); setMessage(result.confirmationRequired ? 'Check your email to verify your account, then sign in.' : 'Account created.'); } }); }}>
+      <form className="account-form" onSubmit={e => { e.preventDefault(); void run(async () => { if (mode === 'login') await auth.signIn(email, password); else { const result = await auth.signUp(email, password); setMessage(result.confirmationRequired ? 'Check your email to verify your account, then sign in.' : 'Account created.'); } }); }}>
         <label>Email<input type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
         <label>Password<input type="password" required minLength={mode === 'signup' ? 12 : 1} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={e => setPassword(e.target.value)} /></label>
         <button className="primary" disabled={busy || !state.ready}>{mode === 'login' ? 'Sign in' : 'Create account'}</button>
@@ -46,9 +46,9 @@ export function AccountPanel({ auth, runtime, sync, onGuest }: { auth: AuthPort;
       <p><strong>{state.user.email}</strong> · {state.user.verified ? 'Email verified' : 'Email verification pending'}</p>
       {sync && <SyncDetails sync={sync} />}
       {guest && <div className="notice"><h3>Existing local library found</h3><p>{guest.data.items.length} items · {guest.data.attempts.length} attempts. Review a merge after your account has finished its first sync. The original copy is preserved privately with this account after merging.</p><button disabled={busy || !syncState?.lastSuccess} onClick={() => onGuest(guest)}>Review local library merge</button><p className="meta">You can keep the guest library separate by leaving it here.</p></div>}
-      <form className="page-stack" onSubmit={e => { e.preventDefault(); void run(async () => { await auth.updatePassword(password); setMessage('Password updated.'); }); }}><h3>{state.recovery ? 'Choose your new password' : 'Change password'}</h3><label>New password<input required type="password" minLength={12} autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} /></label><button disabled={busy}>Update password</button></form>
+      <form className="account-form" onSubmit={e => { e.preventDefault(); void run(async () => { await auth.updatePassword(password); setMessage('Password updated.'); }); }}><h3>{state.recovery ? 'Choose your new password' : 'Change password'}</h3><label>New password<input required type="password" minLength={12} autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} /></label><button disabled={busy}>Update password</button></form>
       <button disabled={busy} onClick={() => void run(() => auth.signOut())}>Sign out on this device</button>
-      <details><summary>Delete account</summary><p>This permanently deletes your cloud library and history, and removes this account’s cache on this browser. Download a full backup first. Other devices may retain private offline copies until signed out.</p><label>Current password<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label><label>Type DELETE to confirm<input value={deletion} onChange={e => setDeletion(e.target.value)} /></label><button disabled={busy || deletion !== 'DELETE' || !password} onClick={() => void run(() => runtime.deleteAccount(password))}>Permanently delete account</button></details>
+      <details className="account-deletion"><summary>Delete account</summary><p>This permanently deletes your cloud library and history, and removes this account’s cache on this browser. Download a full backup first. Other devices may retain private offline copies until signed out.</p><label>Current password<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label><label>Type DELETE to confirm<input value={deletion} onChange={e => setDeletion(e.target.value)} /></label><button disabled={busy || deletion !== 'DELETE' || !password} onClick={() => void run(() => runtime.deleteAccount(password))}className="danger-button">Permanently delete account</button></details>
     </>}
   </section>;
 }
@@ -65,8 +65,21 @@ function SyncDetails({ sync }: { sync: SyncCoordinator }) {
 export function MergeReview({ local, source, guestName, runtime, onClose }: { local: SyncLocal; source: Library; guestName?: string; runtime: StudyRuntime; onClose: () => void }) {
   const [preview, setPreview] = useState<Awaited<ReturnType<SyncLocal['preview']>> | null>(null);
   const [choices, setChoices] = useState<MergeChoices>({}); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
-  useEffect(() => { let active = true; void local.preview(source, choices).then(result => { if (active) setPreview(result); }).catch(e => { if (active) setError(e.message); }); return () => { active = false; }; }, [local, source, choices]);
-  return <div className="merge-overlay"><section className="panel page-stack merge-dialog" role="dialog" aria-modal="true" aria-label="Review library merge" tabIndex={-1} ref={node => node?.focus()}><h2>Review library merge</h2><p>{source.subjects.length} subjects · {source.items.length} items · {source.attempts.length} attempts in the incoming library. Missing records will be added and identical records skipped.</p>
-    {preview && <><p>{preview.duplicateItems} duplicate items recognised · {preview.conflicts.length} conflicts to review.</p>{preview.conflicts.map(conflict => <label key={conflict.key}>{conflict.entity}: {conflict.id}<details><summary>Compare records</summary><pre className="conflict-data">Account: {JSON.stringify(conflict.local, null, 2)}{'\n'}Incoming: {JSON.stringify(conflict.incoming, null, 2)}</pre></details><select value={choices[conflict.key] ?? ''} onChange={e => { setPreview(null); setChoices({ ...choices, [conflict.key]: e.target.value as MergeChoices[string] }); }}><option value="">Choose a resolution</option>{conflict.immutable ? <option value="copy">Keep both with a new ID</option> : <><option value="account">Keep account version</option><option value="incoming">Use incoming version</option></>}</select></label>)}</>}
-    {error && <p role="alert">{error}</p>}<div className="button-row"><button disabled={busy || !preview || preview.conflicts.some(c => !choices[c.key])} className="primary" onClick={() => { if (!preview) return; setBusy(true); void (guestName ? runtime.mergeGuest({ name: guestName, data: source }, choices, preview.expected) : local.merge(source, choices, preview.expected)).then(onClose).catch(e => setError(e.message)).finally(() => setBusy(false)); }}>Confirm merge</button><button disabled={busy} onClick={onClose}>Cancel</button></div><p className="meta">The merge saves locally first. Keep the original backup until the pending count reaches zero and cloud sync succeeds.</p></section></div>;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [checking, setChecking] = useState(true);
+  useEffect(() => {
+    const modal = dialog.current!;
+    modal.showModal();
+    heading.current?.focus();
+    return () => modal.close();
+  }, []);
+  useEffect(() => { let active = true; void local.preview(source, choices).then(result => { if (active) setPreview(result); }).catch(e => { if (active) { setPreview(null); setError(e.message); } }).finally(() => { if (active) setChecking(false); }); return () => { active = false; }; }, [local, source, choices]);
+  const close = () => {
+    dialog.current?.close();
+    onClose();
+  };
+  return <dialog className="panel page-stack merge-dialog" ref={dialog} aria-labelledby="merge-title" onCancel={e => { e.preventDefault(); if (!busy) close(); }}><h2 id="merge-title" ref={heading} tabIndex={-1}>Review library merge</h2><p>{source.subjects.length} subjects · {source.items.length} items · {source.attempts.length} attempts in the incoming library. Missing records will be added and identical records skipped.</p>
+    {preview && <><p>{preview.duplicateItems} duplicate items recognised · {preview.conflicts.length} conflicts to review.</p>{preview.conflicts.map(conflict => <label key={conflict.key}>{conflict.entity}: {conflict.id}<details><summary>Compare records</summary><pre className="conflict-data">Account: {JSON.stringify(conflict.local, null, 2)}{'\n'}Incoming: {JSON.stringify(conflict.incoming, null, 2)}</pre></details><select value={choices[conflict.key] ?? ''} onChange={e => { setChecking(true); setError(''); setChoices({ ...choices, [conflict.key]: e.target.value as MergeChoices[string] }); }}><option value="">Choose a resolution</option>{conflict.immutable ? <option value="copy">Keep both with a new ID</option> : <><option value="account">Keep account version</option><option value="incoming">Use incoming version</option></>}</select></label>)}</>}
+    {error && <p role="alert">{error}</p>}<div className="button-row"><button disabled={busy || checking || !preview || preview.conflicts.some(c => !choices[c.key])} className="primary" onClick={() => { if (!preview) return; setBusy(true); void (guestName ? runtime.mergeGuest({ name: guestName, data: source }, choices, preview.expected) : local.merge(source, choices, preview.expected)).then(close).catch(e => setError(e.message)).finally(() => setBusy(false)); }}>Confirm merge</button><button disabled={busy} onClick={close}>Cancel</button></div><p className="meta">The merge saves locally first. Keep the original backup until the pending count reaches zero and cloud sync succeeds.</p></dialog>;
 }

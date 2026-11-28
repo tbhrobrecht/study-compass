@@ -21,7 +21,7 @@ export function StudyRoot({ runtime, configError }: { runtime: StudyRuntime; con
     return () => { window.removeEventListener('online', online); window.removeEventListener('offline', online); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('storage', storage); };
   }, [runtime]);
   useEffect(() => { setMerge(null); }, [state.storage]);
-  if (!state.storage) return state.error ? <section role="alert"><h1>Local storage needs attention</h1><p>{state.error}</p><p>Your study databases have not been reset. Restore browser storage access and reload.</p></section> : <p role="status">Opening your local study space…</p>;
+  if (!state.storage) return state.error ? <section className="shell" role="alert"><h1>Local storage needs attention</h1><p>{state.error}</p><p>Your study databases have not been reset. Restore browser storage access and reload.</p></section> : <p className="shell muted" role="status">Opening your local study space…</p>;
   return <><App key={state.storage.db.name} storage={state.storage} device={browserDevice}
     showAccount={state.recovery}
     status={state.sync && state.user ? <SyncStatus sync={state.sync} email={state.user.email} /> : undefined}

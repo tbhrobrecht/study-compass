@@ -1,20 +1,52 @@
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --ion-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --bg: #f3f6f5; --surface: #ffffff; --ink: #213a35; --muted: #5c7169;
-  --primary: #216855; --primary-hover: #185443; --on-primary: #ffffff;
-  --soft: #edf3f0; --line: #dfe8e3; --mint: #e6f2eb;
-  --lavender: #eeebf7; --purple: #776299; --sand: #f7edda; --brown: #916b32;
-  --focus: #57a08c; --error-bg: #fff0ed; --error-line: #e3b1a5; --error-ink: #9a4236;
-  --ion-background-color: #f3f6f5; --ion-text-color: #213a35;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --ion-font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --chrome: #ffffff;
+  --ink: #10141b;
+  --muted: #526174;
+  --line: #dbe2ea;
+  --control-line: #7d8a9a;
+  --soft: #eff3f7;
+  --accent-surface: #e8f2fd;
+  --primary: #0065bd;
+  --primary-hover: #00529a;
+  --on-primary: #ffffff;
+  --focus: #0065bd;
+  --hero-bg: #063568;
+  --hero-ink: #ffffff;
+  --hero-muted: #d3e6fa;
+  --hero-art: #a0ccfc;
+  --error-bg: #fdf0ef;
+  --error-line: #cb847f;
+  --error-ink: #9a2e28;
+  --overlay: #10141bb3;
+  --ion-background-color: var(--bg);
+  --ion-text-color: var(--ink);
   color-scheme: light;
 }
+
 :root.ion-palette-dark {
-  --bg: #14211e; --surface: #1c2c27; --ink: #e3eee8; --muted: #a7b9b0;
-  --primary: #a3d8bc; --primary-hover: #b8e6cc; --on-primary: #183c2d;
-  --soft: #273c32; --line: #35483f; --mint: #294737;
-  --lavender: #363147; --purple: #c2afe7; --sand: #44392b; --brown: #d5b17d;
-  --focus: #87c3ab; --error-bg: #442b27; --error-line: #956457; --error-ink: #f5b6a7;
-  --ion-background-color: #14211e; --ion-text-color: #e3eee8;
+  --bg: #0b0d10;
+  --surface: #15191f;
+  --chrome: #101318;
+  --ink: #f4f6fa;
+  --muted: #a9b5c5;
+  --line: #2c3542;
+  --control-line: #68778b;
+  --soft: #202731;
+  --accent-surface: #152d46;
+  --primary: #83bfff;
+  --primary-hover: #acd4ff;
+  --on-primary: #08192a;
+  --focus: #83bfff;
+  --hero-bg: #102842;
+  --hero-ink: #f4f8ff;
+  --hero-muted: #c0d9f4;
+  --hero-art: #83bfff;
+  --error-bg: #352021;
+  --error-line: #945551;
+  --error-ink: #ffb6b0;
   color-scheme: dark;
 }

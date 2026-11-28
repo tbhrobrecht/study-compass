@@ -8,7 +8,7 @@ if (url) {
     page.on('pageerror', error => errors.push(error.message));
     const response = await page.goto(url);
     expect(response?.status()).toBe(200);
-    await expect(page.getByRole('heading', { name: 'Your next small step.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Study', exact: true })).toBeVisible();
     expect(new URL(page.url()).protocol).toBe('https:');
     const manifestHref = await page.locator('link[rel="manifest"]').getAttribute('href');
     expect(manifestHref).toBeTruthy();
