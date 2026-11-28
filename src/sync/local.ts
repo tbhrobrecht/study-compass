@@ -57,9 +57,16 @@ export class SyncLocal {
       await this.storage.queue('attempts', [attempt.id]);
     }
     const bookmark = await this.db.bookmarks.get(oldId);
+    const bookmarkOperation = await this.db.syncOutbox.get(keyOf('bookmarks', oldId));
     if (bookmark) {
       await this.db.bookmarks.delete(oldId); await this.db.syncOutbox.delete(keyOf('bookmarks', oldId));
       await this.db.bookmarks.put({ ...bookmark, id: record.id }); await this.storage.queue('bookmarks', [record.id]);
+    } else if (bookmarkOperation) {
+      await this.db.syncOutbox.delete(keyOf('bookmarks', oldId));
+      // A removal has no live bookmark row to discover. Preserve that intent
+      // under the canonical ID too, including an explicit conflict if needed.
+      await this.db.bookmarks.delete(record.id);
+      await this.storage.queue('bookmarks', [record.id]);
     }
   }
   private async putRemote(record: CloudRecord) {
@@ -80,10 +87,27 @@ export class SyncLocal {
     await this.db.transaction('rw', this.db.tables, async () => {
       const records = await this.db.syncInbox.toArray();
       records.sort((a, b) => tables.indexOf(a.entity) - tables.indexOf(b.entity));
+      // Index once per transaction: reading and canonicalising the entire item
+      // table for every downloaded item makes a bulk restore quadratic in I/O.
+      const itemKey = (item: Item) => JSON.stringify([item.deckId, contentKey(item)]);
+      const items = new Map((await this.db.items.toArray()).map(item => [item.id, item]));
+      const identities = new Map<string, Set<string>>();
+      const indexItem = (item: Item) => {
+        const previous = items.get(item.id);
+        if (previous) identities.get(itemKey(previous))?.delete(item.id);
+        items.set(item.id, item);
+        const key = itemKey(item); const ids = identities.get(key) ?? new Set<string>();
+        ids.add(item.id); identities.set(key, ids);
+      };
+      for (const item of items.values()) indexItem(item);
       for (const remote of records) {
         if (remote.entity === 'items' && remote.data) {
-          const candidate = (await this.db.items.toArray()).find(i => i.id !== remote.id && i.deckId === (remote.data as Item).deckId && contentKey(i) === contentKey(remote.data as Item));
-          if (candidate) await this.aliasItem(candidate.id, remote);
+          const candidateId = [...(identities.get(itemKey(remote.data as Item)) ?? [])].find(id => id !== remote.id);
+          if (candidateId) {
+            await this.aliasItem(candidateId, remote);
+            identities.get(itemKey(items.get(candidateId)!))?.delete(candidateId);items.delete(candidateId);
+            indexItem(remote.data as Item);
+          }
         }
         const key = keyOf(remote.entity, remote.id);
         const pending = await this.db.syncOutbox.get(key);
@@ -93,6 +117,7 @@ export class SyncLocal {
           if (pending.baseVersion !== remote.version) await this.conflict(pending, remote);
         } else {
           await this.putRemote(remote);
+          if (remote.entity === 'items' && remote.data) indexItem(remote.data as Item);
           if (pending) await this.db.syncOutbox.delete(key);
           await this.db.syncConflicts.delete(key);
         }
@@ -107,7 +132,23 @@ export class SyncLocal {
   }
   async pending(): Promise<Operation[]> {
     const blocked = new Set((await this.db.syncConflicts.toArray()).map(c => c.key));
-    return (await this.db.syncOutbox.toArray()).filter(op => !blocked.has(op.key));
+    const versions = new Map((await this.db.syncVersions.toArray()).map(v => [v.key, v.data]));
+    const exists = (entity: string, id: string) => !!versions.get(`${entity}:${id}`);
+    return (await this.db.syncOutbox.toArray()).filter(op => {
+      if (blocked.has(op.key)) return false;
+      const row = op.data;
+      if (!row) return op.entity === 'bookmarks' && exists('items', op.id);
+      if ('subjectId' in row && !exists('subjects', row.subjectId)) return false;
+      if ('lectureId' in row && row.lectureId && !exists('lectures', row.lectureId)) return false;
+      if ('deckId' in row && !exists('decks', row.deckId)) return false;
+      if ('queue' in row && row.queue.some(id => !exists('items', id))) return false;
+      if (op.entity === 'bookmarks' && !exists('items', op.id)) return false;
+      if ('sessionId' in row) {
+        const session = versions.get(keyOf('sessions', row.sessionId)) as Session | undefined;
+        if (!exists('items', row.itemId) || !session?.queue.includes(row.itemId) || session.policy !== row.policy) return false;
+      }
+      return true;
+    });
   }
   async acknowledge(sent: Operation[], results: UploadResult[]) {
     if (results.length !== sent.length || sent.some(op => !results.some(r => r.opId === op.opId))) throw new Error('Cloud acknowledgement is incomplete. Changes remain queued.');
@@ -136,10 +177,11 @@ export class SyncLocal {
     });
     this.storage.notify();
   }
-  async resolve(key: string, choice: 'local' | 'cloud' | 'copy') {
+  async resolve(key: string, choice: 'local' | 'cloud' | 'copy', expectedVersion?: number) {
     await this.db.transaction('rw', this.db.tables, async () => {
       const conflict = await this.db.syncConflicts.get(key);
       if (!conflict) throw new Error('This conflict has already changed. Refresh the account screen.');
+      if (expectedVersion !== undefined && conflict.remote.version !== expectedVersion) throw new Error('The cloud version changed. Compare the updated conflict before choosing again.');
       if (choice === 'local' && ['items', 'attempts'].includes(conflict.entity)) throw new Error('Immutable history cannot be overwritten. Export a backup and retain both versions through the merge flow.');
       if (choice === 'copy') {
         if (!conflict.local || !['items', 'attempts', 'sessions'].includes(conflict.entity)) throw new Error('This record cannot be copied.');
@@ -197,11 +239,12 @@ export class SyncLocal {
     this.storage.notify();
   }
   async markSuccess(now: string) {
-    const state = await this.db.syncState.get('sync') ?? initialSyncState();
-    await this.db.syncState.put({ ...state, lastSuccess: now, retries: 0, retryAt: 0 });
-    if (!await this.db.syncOutbox.count() && !await this.db.syncConflicts.count()) {
-      for (const flag of await this.db.syncFlags.toArray()) if (flag.id.startsWith('migration:') && flag.value === 'pending') await this.db.syncFlags.put({ ...flag, value: now });
-    }
+    await this.db.transaction('rw', [this.db.syncState, this.db.syncOutbox, this.db.syncConflicts, this.db.syncFlags], async () => {
+      const state = await this.db.syncState.get('sync') ?? initialSyncState();
+      const complete = !await this.db.syncOutbox.count() && !await this.db.syncConflicts.count();
+      await this.db.syncState.put({ ...state, lastSuccess: complete ? now : state.lastSuccess, retries: 0, retryAt: 0 });
+      if (complete) for (const flag of await this.db.syncFlags.toArray()) if (flag.id.startsWith('migration:') && flag.value === 'pending') await this.db.syncFlags.put({ ...flag, value: now });
+    });
   }
   async markFailure(now: number, random = Math.random) {
     const state = await this.db.syncState.get('sync') ?? initialSyncState();

@@ -6,6 +6,7 @@ import { CloudError, type CloudPort } from '../src/ports/cloud';
 import { equal, keyOf, normaliseRecord, type CloudRecord, type Operation, type UploadResult } from '../src/domain/sync';
 import { contentKey, type Item } from '../src/domain/model';
 import { fixture, now } from './fixtures';
+import { emptyLibrary } from '../src/domain/model';
 
 class Cloud implements CloudPort {
   rows = new Map<string, CloudRecord>(); seq = 0; fail = false;
@@ -32,6 +33,41 @@ function device(cloud = new Cloud()) { const storage = new DexieStorage(new Stud
 afterEach(async () => { runners.splice(0).forEach(r => r.stop()); for (const s of stores.splice(0)) await s.db.delete(); });
 
 describe('durable account synchronisation', () => {
+  it('resumes a bulk upload in smaller batches after a lost acknowledgement and publishes progress', async () => {
+    const a=device();const source=fixture();const library={...emptyLibrary(),subjects:source.subjects,decks:source.decks.map(d=>({...d,lectureId:null})),items:Array.from({length:336},(_,i)=>({...structuredClone(source.items[0]),id:`bulk-${i}`,question:`Synthetic question ${i}`}))};
+    await a.storage.restore(library);const sizes:number[]=[];const counts:number[]=[];let interrupted=false;
+    a.sync.subscribe(()=>counts.push(a.sync.getSnapshot().pending));const push=a.cloud.push.bind(a.cloud);
+    a.cloud.push=async ops=>{if(ops[0].entity==='items'){sizes.push(ops.length);if(!interrupted){interrupted=true;await push(ops);throw new CloudError('Lost acknowledgement','timeout');}}return push(ops);};
+    await a.sync.sync(true);expect(a.sync.getSnapshot()).toMatchObject({phase:'idle',pending:0,error:null});
+    expect(sizes.slice(0,2)).toEqual([50,25]);expect(counts).toContain(311);expect([...a.cloud.rows.values()].filter(r=>r.entity==='items')).toHaveLength(336);
+    const b=device(a.cloud);await b.sync.sync(true);expect((await b.storage.load()).items).toHaveLength(336);
+  },30000);
+  it('reports missing dependencies instead of claiming a completed cycle is still syncing',async()=>{
+    const a=device();await a.storage.restore(fixture());await a.local.db.syncOutbox.delete('subjects:s1');
+    await a.sync.sync(true);expect(a.sync.getSnapshot()).toMatchObject({phase:'error',error:expect.stringContaining('dependencies')});expect((await a.storage.load()).items).toHaveLength(2);
+  });
+  it('only confirms a migration after every pending change reaches the cloud', async () => {
+    const a=device();await a.local.db.syncFlags.put({id:'migration:original',value:'pending'});
+    await a.storage.saveSubject({id:'s',name:'Not uploaded'});await a.local.markSuccess(now);
+    expect((await a.local.status()).state.lastSuccess).toBeNull();expect((await a.local.db.syncFlags.get('migration:original'))?.value).toBe('pending');
+    await a.sync.sync(true);expect((await a.local.db.syncFlags.get('migration:original'))?.value).not.toBe('pending');
+  });
+  it('holds children until the server has acknowledged their parents', async () => {
+    const a=device();await a.storage.restore(fixture());expect((await a.local.pending()).map(o=>o.entity)).toEqual(['subjects']);
+    const sent=await a.local.pending();await a.local.acknowledge(sent,await a.cloud.push(sent));expect((await a.local.pending()).map(o=>o.entity)).toEqual(['lectures']);
+    await a.sync.sync(true);expect((await a.local.status()).pending).toBe(0);
+  });
+  it('remaps a removed bookmark when an unsent item is recognised as a duplicate', async () => {
+    const a=device();await a.storage.restore(fixture());await a.sync.sync(true);
+    const b=device(a.cloud);const source=structuredClone(await a.storage.load());source.items.find(i=>i.id==='q1')!.id='q2';source.sessions[0].queue=['q2'];await b.storage.restore(source);
+    await b.storage.bookmark('q2',true,now);await b.storage.bookmark('q2',false,now);await b.sync.sync(true);
+    expect(await b.local.db.syncOutbox.get('bookmarks:q2')).toBeUndefined();expect((await b.local.status()).pending).toBe(0);expect(a.cloud.rows.get('bookmarks:q1')?.data).toBeNull();
+  });
+  it('rejects a conflict choice from an outdated comparison', async () => {
+    const a=device();await a.storage.saveSubject({id:'s',name:'Initial'});await a.sync.sync(true);await a.storage.saveSubject({id:'s',name:'Local'});
+    const remote=a.cloud.rows.get('subjects:s')!;await a.local.db.syncConflicts.put({key:'subjects:s',entity:'subjects',id:'s',local:{id:'s',name:'Local'},remote:{...remote,version:3,data:{id:'s',name:'New cloud'}},reason:'Changed'});
+    await expect(a.local.resolve('subjects:s','cloud',2)).rejects.toThrow('cloud version changed');expect((await a.storage.load()).subjects[0].name).toBe('Local');
+  });
   it('uploads and downloads every table without replacing IDs', async () => {
     const a = device(); const b = device(a.cloud);
     await a.storage.restore(fixture()); await a.storage.preferences({ id: 'preferences', theme: 'dark' }); await a.storage.bookmark('q1', true, now);

@@ -17,6 +17,9 @@
     "test:e2e": "playwright test",
     "test:supabase": "node scripts/test-supabase.mjs",
     "test:e2e:accounts": "node scripts/test-supabase.mjs --browser",
+    "prepare:deployment": "node scripts/prepare-deployment.mjs",
+    "test:bootstrap": "npm run prepare:deployment && node scripts/check-bootstrap.mjs",
+    "test:release": "node scripts/check-release-build.mjs",
     "check": "npm run typecheck && npm run lint && npm test && npm run build && npm run test:e2e",
     "cap:sync": "cap sync"
   },

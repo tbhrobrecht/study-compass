@@ -1,5 +1,7 @@
 # Backend milestone delivery
 
+This is the original implementation record. The user subsequently committed/pushed it as `1d612c6`. See [production readiness](production-readiness.md) for the current audit, additional fixes, fourth migration, release gates and manual hosted status.
+
 Implemented locally on `feature/backend-auth-sync`, based on main at `a2b24d8c4450f1eb80ff819810e4ba0dea24df85`. No commit, push, merge or deployment was performed. The live GitHub Pages release is unchanged. The isolated local Supabase stack was used for real integration tests; no personal CSV material was uploaded.
 
 ## Delivered behaviour

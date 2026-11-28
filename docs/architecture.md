@@ -1,5 +1,7 @@
 # Architecture
 
+Production hardening adds atomic sync confirmation, cloud dependency checks before upload, version-bound conflict choices, account-bound startup/deletion operations, and selection of later guest libraries ahead of already sealed recovery copies. See [the audited changes and schema upgrade](production-readiness.md).
+
 ## Boundaries
 
 Optional account/cloud boundaries, the PostgreSQL schema, security policies and synchronisation protocol are documented in [Accounts and cloud synchronisation](accounts-and-sync.md). Domain library and backup contracts remain unchanged. Dexie v3 adds durable outbox, inbox, versions, conflicts, cursor and migration/lease tables. Authenticated backups use a reviewed merge; guest backups retain their additive local rules.

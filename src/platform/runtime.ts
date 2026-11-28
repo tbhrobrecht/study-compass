@@ -54,13 +54,17 @@ export class StudyRuntime {
     const id = this.state.user?.id;
     if (!id) return null;
     const generation = this.generation;
-    const name = this.profiles.source(id);
-    const storage = new DexieStorage(new StudyDatabase(name));
-    try {
-      const data = await storage.load();
-      if (generation !== this.generation) throw new Error('Account changed. Open a fresh preview.');
-      return { name, data };
-    } finally { storage.revoke(); }
+    let empty: { name: string; data: Library } | null = null;
+    for (const name of this.profiles.sources(id)) {
+      const storage = new DexieStorage(new StudyDatabase(name));
+      try {
+        const data = await storage.load();
+        if (generation !== this.generation) throw new Error('Account changed. Open a fresh preview.');
+        if (Object.values(data).some(rows => rows.length)) return { name, data };
+        empty ??= { name, data };
+      } finally { storage.revoke(); }
+    }
+    return empty;
   }
   async mergeGuest(source: { name: string; data: Library }, choices: MergeChoices, expected: string) {
     const { user, sync } = this.state;

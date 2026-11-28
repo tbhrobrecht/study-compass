@@ -17,6 +17,7 @@ export class SyncCoordinator {
   private online = true;
   private ownNotification = false;
   private owner = crypto.randomUUID();
+  private uploadLimit = 50;
   constructor(readonly local: SyncLocal, private cloud: CloudPort, private clock = () => Date.now()) {}
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -68,7 +69,7 @@ export class SyncCoordinator {
       if (!this.online) { this.publish({ phase: 'offline' }); return; }
       const status = await this.local.status();
       if (!force && status.state.retryAt > this.clock()) { this.publish({ phase: 'retrying' }); this.request(status.state.retryAt - this.clock()); return; }
-      if (!await this.local.lease(this.owner, this.clock())) { this.request(3000); return; }
+      if (!await this.local.lease(this.owner, this.clock())) { this.publish({ phase: 'retrying', error: 'Another window is syncing. This window will check again shortly.' }); this.request(3000); return; }
       this.publish({ phase: 'syncing', error: null });
       await this.download();
       // Preserve relational order. Parent edits share a transaction; new material
@@ -79,20 +80,30 @@ export class SyncCoordinator {
           if (this.stopped) return;
           const available = (await this.local.pending()).filter(op => group.includes(op.entity));
           let bytes = 0;
-          const pending = available.slice(0, 500).filter(op => { const size = new TextEncoder().encode(JSON.stringify(op)).length; if (bytes + size > 6_000_000) return false; bytes += size; return true; });
+          const pending = available.slice(0, this.uploadLimit).filter(op => { const size = new TextEncoder().encode(JSON.stringify(op)).length; if (bytes + size > 6_000_000) return false; bytes += size; return true; });
           if (available.length && !pending.length) throw new CloudError('One record exceeds the cloud upload limit. Export a backup and split this session before syncing.', 'validation');
           if (!pending.length) break;
           if (!await this.local.lease(this.owner, this.clock())) throw new CloudError('Another window is syncing. Retrying shortly.', 'network');
-          const results = await this.cloud.push(pending, this.controller.signal);
+          let results;
+          try { results = await this.cloud.push(pending, this.controller.signal); }
+          catch (error) {
+            if (error instanceof CloudError && error.kind === 'timeout' && pending.length > 1) {
+              this.uploadLimit = Math.max(1, Math.floor(pending.length / 2));
+              continue; // Keep original operation IDs: a timed-out request may have committed.
+            }
+            throw error;
+          }
           this.ownNotification = true;
           try { await this.local.acknowledge(pending, results); } finally { this.ownNotification = false; }
+          await this.refreshStatus();
         }
       }
       await this.download();
       if (this.stopped) return;
       await this.local.markSuccess(new Date(this.clock()).toISOString());
       await this.refreshStatus();
-      this.publish({ phase: this.snapshot.conflicts.length ? 'conflict' : 'idle', error: null });
+      const blocked = this.snapshot.pending > 0 && !this.snapshot.conflicts.length && !(await this.local.pending()).length;
+      this.publish({ phase: this.snapshot.conflicts.length ? 'conflict' : blocked ? 'error' : this.snapshot.pending ? 'retrying' : 'idle', error: blocked ? 'Pending changes are waiting for missing cloud dependencies. Your local library is intact. Keep a backup and review sync in Settings.' : null });
       // Incremental polling detects changes from another device even when this one
       // has made no writes. Requests are also triggered on focus and reconnect.
       this.request(this.snapshot.pending > 0 && !this.snapshot.conflicts.length ? 1200 : 30_000);

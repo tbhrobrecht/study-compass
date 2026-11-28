@@ -13,9 +13,9 @@ export class Profiles {
   }
   guest() { return this.read().guest; }
   account(id: string) { return `studycompass-account-${id}`; }
-  source(id: string) {
+  sources(id: string) {
     const registry = this.read();
-    return Object.entries(registry.claimed).find(([, owner]) => owner === id)?.[0] ?? registry.guest;
+    return [...new Set([registry.guest, ...Object.entries(registry.claimed).filter(([, owner]) => owner === id).map(([name]) => name)])];
   }
   claim(name: string, owner: string) {
     const registry = this.read();

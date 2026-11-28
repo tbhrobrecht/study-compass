@@ -1,9 +1,23 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { loadEnv } from 'vite';
+import { validateProductionConfig } from './src/platform/supabase-config';
+let buildTarget: { version: number; cloudOrigin: string | null; base: string } = { version: 1, cloudOrigin: null, base: '/' };
 export default defineConfig({
   base: process.env.BASE_PATH || '/',
-  plugins: [react(), VitePWA({
+  plugins: [{ name: 'validate-cloud-release', configResolved(config) {
+    const env = loadEnv(config.mode, config.envDir, 'VITE_');
+    let origin: string | null = null;
+    try { origin = new URL(env.VITE_SUPABASE_URL).origin; } catch { /* Guest or invalid configuration has no cloud target. */ }
+    buildTarget = { version: 1, cloudOrigin: origin, base: config.base };
+    if (config.command === 'build' && process.env.STUDYCOMPASS_REQUIRE_CLOUD === 'true') {
+      validateProductionConfig(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_PUBLISHABLE_KEY, env.VITE_AUTH_REDIRECT_URL, config.base);
+    }
+  }, generateBundle() {
+    // Public origin only. Never include API keys or account/session data.
+    this.emitFile({ type: 'asset', fileName: 'build-target.json', source: JSON.stringify(buildTarget) });
+  } }, react(), VitePWA({
     registerType: 'prompt',
     includeAssets: ['icons/*.png', 'examples/*.csv'],
     manifest: {

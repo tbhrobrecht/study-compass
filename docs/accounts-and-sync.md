@@ -1,5 +1,7 @@
 # Accounts and cloud synchronisation
 
+For current production preparation, use the [readiness audit](production-readiness.md) and [staged Free setup](production-setup.md). The initial implementation was committed/pushed by the user as `1d612c6`; subsequent audit fixes and migration 4 are local. The fresh-project bootstrap now includes four migrations. The earlier implementation notes below are retained for architecture and recovery context.
+
 This milestone is local on `feature/backend-auth-sync`. It has not been committed, pushed, merged or deployed. The existing GitHub Pages release remains unchanged. Guest mode needs no Supabase configuration. Cloud mode requires the setup below; a local Docker test stack cannot serve a phone away from this computer.
 
 ## Data flow
@@ -108,7 +110,13 @@ npm.cmd run test:e2e:accounts
 
 The opt-in integration scripts refuse a non-isolated API origin. They keep administrative credentials in the Node process, create disposable users, and clean up only those users. Default unit/guest browser tests require no backend; account browser tests require the local public configuration at build time. Do not collect browser traces of real users signing in; traces for disposable test accounts may include their credentials and tokens and belong only in ignored test artifacts.
 
+A dedicated account browser test restores a synthetic 336-question backup and injects one SQL timeout to verify automatic batch reduction. Service workers are blocked for this fault-injected context so requests remain visible to Playwright routing, as described in the [Playwright network documentation](https://playwright.dev/docs/network#missing-network-events-and-service-workers). The separate registration/guest-merge/password/deletion journey, study suite and real-material suite keep service workers enabled. Windows WebKit gets bounded 90-second bulk-upload and fresh-download waits because its native IndexedDB persistence is slower. Success requires zero pending and all 336 questions visible in the fresh context; an initial idle/zero-pending snapshot alone cannot satisfy download acceptance.
+
 ## Limits, costs and security boundaries
+
+Uploads use at most 50 operations per transaction and acknowledge each batch locally before continuing. A timed-out upload halves the batch size and preserves operation IDs, so a server commit followed by a lost response can be retried without duplicate history. The 20-second request deadline covers session acquisition, HTTP and response parsing; a late session result cannot send an expired request. Sync counts refresh after every acknowledged batch. A cycle with unresolved dependencies reports an actionable error instead of remaining labelled Syncing. Server diagnostics expose only HTTP status and a constrained error code, never raw SQL details or study content.
+
+If a pending count stops changing, download a full JSON backup first. Close other tabs for the same app origin, reload the **same URL in the same browser profile**, then use Sync now. Do not re-import, clear site data, delete IndexedDB or reset a database to unblock sync. A surviving lease from a closed tab can take up to 60 seconds to expire. Read Settings → Your account for the bounded request error or dependency message. Never send tokens, request headers or raw private server logs for support.
 
 As checked on 28 November 2026, Supabase Free lists 500 MB database, 50,000 monthly active users and 5 GB egress; inactive free projects may pause after a week. Pro starts at USD 25/month. Check [current pricing](https://supabase.com/pricing) before making spending decisions. Study history, receipt rows and tombstones grow over time. Monitor database/egress and export backups. Polling is incremental, and no file storage, Realtime subscription, third-party AI or extra backend host is required. Hosted email delivery may require a separately configured SMTP provider and its own limits/costs.
 

@@ -1,5 +1,7 @@
 # Live PWA deployment
 
+The new backend production audit and release configuration are documented in [production readiness](production-readiness.md) and [guided hosted setup](production-setup.md). The Pages workflow now requires an explicit cloud/guest choice, runs the reusable validation workflow (including isolated Supabase), and checks cloud environment/redirect configuration before publication. These new changes have not been committed, pushed or deployed.
+
 The backend/auth/sync feature is local and has not changed this live release. Its hosted Supabase project, migrations, email settings, deletion function and public GitHub Actions variables must be configured before a separately authorised publication. See [hosted account setup](accounts-and-sync.md).
 
 ## Address and first publication
@@ -48,4 +50,4 @@ Keep the generated manifest, service worker and icons in the Pages artifact. Do 
 
 ## CI maintenance discovered during deployment
 
-The previous separate **Validate StudyCompass** runs failed before running tests because `ubuntu-latest` had moved to Ubuntu 26.04, unsupported by the pinned Playwright 1.56 browser installer. The local CI workflow now pins `ubuntu-24.04`, which that version supports. This maintenance fix and the new deployment smoke tests/documentation are local, uncommitted changes; they have not been pushed. The completed Pages publication used the already-pushed source above and passed its own build gates.
+The previous separate **Validate StudyCompass** runs failed before running tests because `ubuntu-latest` had moved to Ubuntu 26.04, unsupported by the pinned Playwright 1.56 browser installer. The audited CI workflow pins `ubuntu-24.04`, which that version supports. This maintenance fix is included in the backend feature-branch release authorised by the user; see [production readiness](production-readiness.md) and the validation run for that release commit. The earlier Pages publication used the source described above and passed its own build gates; publication of the audited backend revision is a separate permission stage.

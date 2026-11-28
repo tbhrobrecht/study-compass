@@ -1,5 +1,14 @@
 export interface SupabaseConfig { url: string; publishableKey: string; redirectUrl: string }
 
+export function validateProductionConfig(url: string, key: string, redirectUrl: string, base: string) {
+  if (!url || !key || !redirectUrl) throw new Error('Cloud release requires VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY and VITE_AUTH_REDIRECT_URL.');
+  const config = validateSupabaseConfig(url, key, redirectUrl);
+  const endpoint = new URL(config.url); const callback = new URL(config.redirectUrl);
+  if (endpoint.protocol !== 'https:' || !endpoint.hostname.endsWith('.supabase.co')) throw new Error('Cloud release must use the HTTPS origin of the hosted Supabase project, not a local test stack.');
+  if (callback.protocol !== 'https:' || ['localhost','127.0.0.1'].includes(callback.hostname) || callback.pathname !== base) throw new Error('Cloud release callback must be HTTPS and match the deployment base path exactly.');
+  return config;
+}
+
 export function validateSupabaseConfig(url: string, key: string, redirectUrl: string): SupabaseConfig {
   const endpoint = new URL(url);
   const callback = new URL(redirectUrl);

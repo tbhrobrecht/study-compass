@@ -1,11 +1,35 @@
 name: Validate StudyCompass
 on:
+  workflow_call:
   pull_request:
   push:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # CLI success output includes local administrative credentials. Keep it in
+      # runner-private temporary files; never print or upload those logs.
+      - run: npx --yes supabase@3.4.0 start > "$RUNNER_TEMP/supabase-start.log"
+      - run: npm run test:bootstrap
+      - run: git diff --exit-code -- supabase/production-bootstrap.sql
+      - run: |
+          npx --yes supabase@3.4.0 functions serve delete-account > "$RUNNER_TEMP/supabase-functions.log" 2>&1 &
+          node scripts/wait-edge.mjs
+      - run: npm run test:supabase
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run test:e2e:accounts
+      - if: always()
+        run: npx --yes supabase@3.4.0 stop > "$RUNNER_TEMP/supabase-stop.log"
   check:
     # Playwright 1.56 supports Ubuntu 24.04; ubuntu-latest can move ahead of it.
     runs-on: ubuntu-24.04
@@ -18,6 +42,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run check
+      - run: npm run test:release
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

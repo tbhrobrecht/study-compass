@@ -53,11 +53,14 @@ export class SupabaseAuth implements AuthPort {
     if (error) { this.emit({ ready: true, error: message(error) }); return; }
     this.accept('INITIAL_SESSION', data.session);
     if (data.session) {
-      const validated = await this.client.auth.getUser();
-      if (generation !== this.generation) return;
-      if (validated.error && validated.error.status && [401, 403].includes(validated.error.status)) {
-        await this.signOut(); this.emit({ error: 'Your session is no longer valid. Sign in again. Local account data is retained privately.' });
-      } else if (validated.error) this.emit({ error: 'Account validation is temporarily unavailable. You can study offline; sync will retry.' });
+      const token = data.session.access_token;
+      try {
+        const response = await this.fetcher(`${this.config.url}/auth/v1/user`, { headers: { apikey: this.config.publishableKey, Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+        if (generation !== this.generation || this.session?.access_token !== token) return;
+        if ([401, 403].includes(response.status)) {
+          await this.signOut(); this.emit({ error: 'Your session is no longer valid. Sign in again. Local account data is retained privately.' });
+        } else if (!response.ok) this.emit({ error: 'Account validation is temporarily unavailable. You can study offline; sync will retry.' });
+      } catch { if (generation === this.generation && this.session?.access_token === token) this.emit({ error: 'Account validation is temporarily unavailable. You can study offline; sync will retry.' }); }
     }
   }
   private restoreOffline() {
@@ -85,8 +88,9 @@ export class SupabaseAuth implements AuthPort {
     const token = this.session?.access_token;
     this.session = null;
     ++this.generation; this.subscription?.unsubscribe(); void oldClient.auth.stopAutoRefresh();
-    this.tokens.removeItem(storageKey); this.tokens.removeItem(`${storageKey}-code-verifier`);
     this.emit({ ready: true, user: null, recovery: false, error: null });
+    try { this.tokens.removeItem(storageKey); this.tokens.removeItem(`${storageKey}-code-verifier`); }
+    catch { throw new Error('Signed out of the study view, but browser credential storage could not be cleared. Restore storage access and sign out again before closing this browser.'); }
     this.create();
     const logoutGeneration = this.generation;
     if (token) {
@@ -122,12 +126,14 @@ export class SupabaseAuth implements AuthPort {
     return { userId: data.session.user.id, token: data.session.access_token };
   }
   async deleteAccount(password: string) {
+    const accountId = this.state.user?.id;
     const identity = await this.accessIdentity();
+    if (identity.userId !== accountId) throw new Error('The account changed. Open a fresh account deletion form.');
     let response: Response;
     try {
       response = await this.fetcher(`${this.config.url}/functions/v1/delete-account`, { method: 'POST', headers: { apikey: this.config.publishableKey, Authorization: `Bearer ${identity.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ password }), signal: AbortSignal.timeout(20_000) });
     } catch { throw new Error('Account deletion could not be confirmed. Nothing local has been removed. Check your connection and retry.'); }
-    if (!response.ok) throw new Error(response.status === 401 ? 'Check your password and sign in again before deleting the account.' : 'Account deletion failed. Ensure the delete-account Edge Function is deployed.');
+    if (!response.ok) throw new Error(response.status === 401 ? 'Check your password and sign in again before deleting the account.' : response.status === 404 ? 'The delete-account Edge Function was not found. Check its deployment.' : `Account deletion could not be confirmed (HTTP ${response.status}). Your local library is retained. Check your account status before retrying.`);
     if (this.state.user?.id === identity.userId) await this.signOut();
   }
   dispose() { this.disposed = true; ++this.generation; this.subscription?.unsubscribe(); void this.client.auth.stopAutoRefresh(); this.listeners.clear(); }

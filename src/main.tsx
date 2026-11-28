@@ -30,4 +30,6 @@ async function bootstrap() {
   void runtime.start();
   ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><StudyRoot runtime={runtime} configError={configError} /></React.StrictMode>);
 }
-void bootstrap();
+void bootstrap().catch(() => {
+  ReactDOM.createRoot(document.getElementById('root')!).render(<section role="alert"><h1>Local storage could not open</h1><p>Restore browser storage access and reload. Your study databases have not been reset.</p></section>);
+});

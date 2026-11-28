@@ -1,5 +1,9 @@
 # Validation record and release checklist
 
+The current backend production audit includes 95 passing unit tests, five passing isolated Supabase integration workflows, fresh SQL bootstrap verification and a production subpath/configuration gate. Coverage includes races, dependency blocking, migration confirmation, bookmark removal, bounded session/response waits and replay after a lost bulk-upload acknowledgement. See [current readiness results](production-readiness.md); the records below describe earlier milestones.
+
+The sync-recovery revision passed 30 browser checks across focused runs: 21 study/PWA checks, three real-CSV checks, three account journeys and three dedicated full-size restore/timeout/download checks. Each workflow runs on mobile Chromium, desktop Chromium and Windows WebKit. The added browser checks require actual transfer of all 336 questions into a fresh context, not an initial zero-pending status. Type checking, ESLint and production builds passed. Hosted 336-item upload/download is confirmed by the user's normal/private-window check; manual hosted offline testing was deferred at the user's request. Physical iPhone acceptance remains outstanding.
+
 Milestone 01, 28 November 2026. Automated checks run on Windows with Node 22.18.0.
 
 The foundation results below are retained as a historical record. The backend milestone adds 81 passing unit tests in total, 4 passing opt-in real Supabase tests, and 3 passing account browser workflows in addition to the original 21 browser checks. Account browser acceptance includes local email password recovery, authenticated backup restore and logout across tabs. See the [backend delivery report](backend-milestone.md) for current setup and release limits. Default runs intentionally skip backend integration checks unless the isolated local stack is enabled.

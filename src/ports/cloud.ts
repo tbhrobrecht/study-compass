@@ -4,5 +4,5 @@ export interface CloudPort {
   push(operations: Operation[], signal: AbortSignal): Promise<UploadResult[]>;
 }
 export class CloudError extends Error {
-  constructor(message: string, readonly kind: 'auth' | 'network' | 'schema' | 'validation') { super(message); }
+  constructor(message: string, readonly kind: 'auth' | 'network' | 'schema' | 'validation' | 'timeout') { super(message); }
 }

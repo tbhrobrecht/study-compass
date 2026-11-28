@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export function localStatus() {
@@ -14,6 +14,10 @@ export function localStatus() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const status = localStatus();
   if (process.argv.includes('--env')) {
+    if (existsSync('.env.local')) {
+      const lines=readFileSync('.env.local','utf8').trimEnd().split(/\r?\n/);
+      if (lines.length!==3 || lines[0]!=='# Isolated local Supabase. Public browser key only.' || lines[1]!==`VITE_SUPABASE_URL=${status.API_URL}` || !lines[2].startsWith('VITE_SUPABASE_PUBLISHABLE_KEY=')) throw new Error('Refusing to overwrite an existing hosted/custom .env.local. Preserve it before configuring the isolated test stack.');
+    }
     writeFileSync('.env.local', `# Isolated local Supabase. Public browser key only.\nVITE_SUPABASE_URL=${status.API_URL}\nVITE_SUPABASE_PUBLISHABLE_KEY=${status.ANON_KEY}\n`);
     console.log('Wrote public local Supabase configuration to ignored .env.local.');
   } else console.log(`Local Supabase ready: ${status.API_URL}. Credentials were not printed.`);

@@ -6,6 +6,7 @@ test-results/
 *.tsbuildinfo
 .env*
 !.env.example
+!.env.production.example
 ios/
 android/
 .idea/

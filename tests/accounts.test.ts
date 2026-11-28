@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SupabaseAuth } from '../src/platform/supabase-auth';
-import { validateSupabaseConfig } from '../src/platform/supabase-config';
+import { validateSupabaseConfig, validateProductionConfig } from '../src/platform/supabase-config';
 import { Profiles } from '../src/platform/profiles';
 import { StudyRuntime } from '../src/platform/runtime';
 import { SupabaseCloud } from '../src/platform/supabase-cloud';
@@ -10,16 +10,54 @@ import type { AuthPort, AuthSnapshot } from '../src/ports/auth';
 const tokens = () => { const values = new Map<string,string>(); return { getItem:(key:string)=>values.get(key)??null, setItem:(key:string,value:string)=>{values.set(key,value);}, removeItem:(key:string)=>{values.delete(key);} }; };
 const config = {url:'http://127.0.0.1:54331',publishableKey:'sb_publishable_test',redirectUrl:'http://127.0.0.1:5173/'};
 const user = {id:'d7c1c0de-0000-4000-8000-000000000001',email:'person@example.test',aud:'authenticated',role:'authenticated',created_at:'2026-11-28T09:00:00Z',email_confirmed_at:'2026-11-28T09:00:00Z',app_metadata:{provider:'email'},user_metadata:{}};
-const session = () => { const exp=Math.floor(Date.now()/1000)+3600; return {access_token:[{alg:'HS256'}, {sub:user.id,exp,aud:'authenticated',role:'authenticated'},'signature'].map(v=>Buffer.from(typeof v==='string'?v:JSON.stringify(v)).toString('base64url')).join('.'),refresh_token:'test-refresh',expires_at:exp,expires_in:3600,token_type:'bearer',user}; };
+const session = (account = user) => { const exp=Math.floor(Date.now()/1000)+3600; return {access_token:[{alg:'HS256'}, {sub:account.id,exp,aud:'authenticated',role:'authenticated'},'signature'].map(v=>Buffer.from(typeof v==='string'?v:JSON.stringify(v)).toString('base64url')).join('.'),refresh_token:'test-refresh',expires_at:exp,expires_in:3600,token_type:'bearer',user:account}; };
 const auths:SupabaseAuth[]=[];
 afterEach(()=>{for(const a of auths.splice(0))a.dispose();vi.unstubAllGlobals();});
 
 describe('Supabase authentication adapter',()=>{
+  it('does not let a late startup validation sign out a different account',async()=>{
+    const storage=tokens();storage.setItem('studycompass.auth',JSON.stringify(session()));const other={...user,id:'d7c1c0de-0000-4000-8000-000000000002',email:'other@example.test'};
+    let finish:((response:Response)=>void)|undefined;
+    const auth=new SupabaseAuth(config,storage,async input=>String(input).includes('/token')?Response.json(session(other)):new Promise<Response>(resolve=>{finish=resolve;}));auths.push(auth);
+    const startup=auth.start();await vi.waitFor(()=>expect(finish).toBeDefined());await auth.signIn(other.email,'Strong-password-123');finish!(Response.json({msg:'Invalid JWT'},{status:401}));await startup;
+    expect(auth.getSnapshot().user?.id).toBe(other.id);expect(JSON.parse(storage.getItem('studycompass.auth')!).user.id).toBe(other.id);
+  });
   it('calls native browser fetch with its global receiver',async()=>{
     vi.stubGlobal('fetch',function(this:unknown){expect(this).toBe(globalThis);return Promise.resolve(Response.json([]));});
     const auth=new FakeAuth();auth.login('native-fetch');
     const cloud=new SupabaseCloud(config,auth,'native-fetch');
     expect(await cloud.pull('0',200,new AbortController().signal)).toEqual([]);
+  });
+  it('bounds a stalled session lookup and never sends a late expired request',async()=>{
+    vi.useFakeTimers();
+    try {
+      const auth=new FakeAuth();auth.login('stalled');let finish!: (value:{userId:string;token:string})=>void;
+      vi.spyOn(auth,'accessIdentity').mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+      const fetcher=vi.fn<typeof fetch>();const cloud=new SupabaseCloud(config,auth,'stalled',fetcher);
+      const pending=expect(cloud.pull('0',200,new AbortController().signal)).rejects.toMatchObject({kind:'timeout'});
+      await vi.advanceTimersByTimeAsync(20_000);await pending;finish({userId:'stalled',token:'private-token'});await Promise.resolve();expect(fetcher).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+  it('reports database timeout codes without exposing server payload details',async()=>{
+    const auth=new FakeAuth();auth.login('timeout');
+    const cloud=new SupabaseCloud(config,auth,'timeout',async()=>Response.json({code:'57014',message:'private content',details:'private data'},{status:500}));
+    await expect(cloud.push([],new AbortController().signal)).rejects.toMatchObject({kind:'timeout',message:expect.not.stringContaining('private')});
+  });
+  it('bounds a response body that never finishes after HTTP headers arrive',async()=>{
+    vi.useFakeTimers();
+    try {
+      const auth=new FakeAuth();auth.login('body-stalled');const response=Response.json([]);
+      vi.spyOn(response,'json').mockImplementation(()=>new Promise(()=>{}));
+      const cloud=new SupabaseCloud(config,auth,'body-stalled',async()=>response);
+      const pending=expect(cloud.pull('0',200,new AbortController().signal)).rejects.toMatchObject({kind:'timeout'});
+      await vi.advanceTimersByTimeAsync(20_000);await pending;
+    } finally { vi.useRealTimers(); }
+  });
+  it('retains the account cache and reports an uncertain deletion after an upstream failure',async()=>{
+    const storage=tokens();storage.setItem('studycompass.auth',JSON.stringify(session()));
+    const auth=new SupabaseAuth(config,storage,async input=>String(input).includes('/functions/')?Response.json({message:'Upstream unavailable'},{status:502}):Response.json({user}));auths.push(auth);await auth.start();
+    await expect(auth.deleteAccount('Strong-password-123')).rejects.toThrow('could not be confirmed (HTTP 502)');
+    expect(auth.getSnapshot().user?.id).toBe(user.id);expect(storage.getItem('studycompass.auth')).not.toBeNull();
   });
   it('registers, signs in, persists sessions, updates a password and signs out immediately offline',async()=>{
     const storage=tokens(); const calls:string[]=[]; let offline=false;
@@ -36,6 +74,7 @@ describe('Supabase authentication adapter',()=>{
     await auth.requestReset(user.email);await auth.resendVerification(user.email);await auth.updatePassword('New-password-123');expect(calls.some(c=>c.includes('/recover'))).toBe(true);
     const switched=vi.spyOn(auth,'accessIdentity').mockResolvedValueOnce({userId:'switched-account',token:'different-account-token'});
     await expect(auth.updatePassword('Do-not-change-another-account')).rejects.toThrow('account changed');switched.mockRestore();
+    const switchedDeletion=vi.spyOn(auth,'accessIdentity').mockResolvedValueOnce({userId:'switched-account',token:'different-account-token'});await expect(auth.deleteAccount('Do-not-delete-another-account')).rejects.toThrow('account changed');switchedDeletion.mockRestore();
     auth.dispose();const restarted=new SupabaseAuth(config,storage,fetcher);auths.push(restarted);await restarted.start();expect(restarted.getSnapshot().user?.id).toBe(user.id);
     offline=true;const signingOut=restarted.signOut();expect(restarted.getSnapshot().user).toBeNull();expect(storage.getItem('studycompass.auth')).toBeNull();await signingOut;
     expect(restarted.getSnapshot().error).toContain('Signed out on this device');
@@ -57,6 +96,11 @@ describe('Supabase authentication adapter',()=>{
     expect(()=>validateSupabaseConfig(config.url,key,config.redirectUrl)).toThrow('anon');
     expect(()=>validateSupabaseConfig('http://project.example',config.publishableKey,config.redirectUrl)).toThrow('HTTPS');
     expect(()=>validateSupabaseConfig(config.url,config.publishableKey,`${config.redirectUrl}?token=x`)).toThrow('clean');
+    const callback='https://tbhrobrecht.github.io/study-compass/';
+    expect(()=>validateProductionConfig('', '', callback, '/study-compass/')).toThrow('requires');
+    expect(()=>validateProductionConfig(config.url,config.publishableKey,callback,'/study-compass/')).toThrow('hosted');
+    expect(()=>validateProductionConfig('https://example.supabase.co',config.publishableKey,callback,'/wrong/')).toThrow('base path');
+    expect(validateProductionConfig('https://example.supabase.co',config.publishableKey,callback,'/study-compass/').redirectUrl).toBe(callback);
   });
 });
 
@@ -80,6 +124,9 @@ describe('account scope isolation and guest migration',()=>{
       auth.login('account-b');expect((await runtime.getSnapshot().storage!.load()).subjects).toHaveLength(0);expect((await runtime.guestSource())!.data.subjects).toHaveLength(0);
       auth.login('account-a');expect((await runtime.getSnapshot().storage!.load()).subjects).toHaveLength(1);
       const original=new DexieStorage(new StudyDatabase(guestName));expect((await original.load()).subjects).toHaveLength(1);original.revoke();
+      await auth.signOut();const laterGuest=runtime.getSnapshot().storage!;await laterGuest.saveSubject({id:'later',name:'Later guest work'});auth.login('account-a');
+      const later=(await runtime.guestSource())!;expect(later.name).toBe(laterGuest.db.name);expect(later.data.subjects[0].name).toBe('Later guest work');
+      const laterPreview=await runtime.getSnapshot().sync!.local.preview(later.data);await runtime.mergeGuest(later,{},laterPreview.expected);names.push(profiles.guest());expect((await runtime.getSnapshot().storage!.load()).subjects).toHaveLength(2);
     } finally {runtime.dispose();for(const name of names)await new StudyDatabase(name).delete();}
   });
 });

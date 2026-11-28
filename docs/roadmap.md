@@ -1,5 +1,7 @@
 # Milestone roadmap
 
+Current next step: complete [guided Free hosted setup](production-setup.md), obtain actual Windows/iPhone and email-delivery acceptance, then publish the reviewed audit fixes only after explicit permission. The cloud integration is implemented locally; hosted readiness is not inferred from local tests.
+
 ## 01 — Application foundation (implemented)
 
 - React/TypeScript/Vite/Ionic shell, one-handed navigation, light/dark themes, safe-area layout and local examples.
