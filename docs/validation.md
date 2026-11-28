@@ -2,6 +2,8 @@
 
 Milestone 01, 28 November 2026. Automated checks run on Windows with Node 22.18.0.
 
+The foundation results below are retained as a historical record. The backend milestone adds 81 passing unit tests in total, 4 passing opt-in real Supabase tests, and 3 passing account browser workflows in addition to the original 21 browser checks. Account browser acceptance includes local email password recovery, authenticated backup restore and logout across tabs. See the [backend delivery report](backend-milestone.md) for current setup and release limits. Default runs intentionally skip backend integration checks unless the isolated local stack is enabled.
+
 ## Results
 
 - Clean `npm.cmd ci`: passed using the provided lockfile.
@@ -32,6 +34,8 @@ The offline workflow uses a dedicated static server which is shut down before re
 
 ## Commands
 
+The optional backend milestone adds mocked account/sync tests plus opt-in real local Supabase integration and account browser suites. See [Windows setup and commands](accounts-and-sync.md). Default tests do not connect to hosted Supabase. Native builds and real email delivery remain manual checks.
+
 ```powershell
 npm.cmd run typecheck
 npm.cmd run lint
@@ -59,4 +63,4 @@ Native compilation, signing, SQLite migration and App Store/TestFlight distribut
 
 ## Known scope limits
 
-No spaced-repetition scheduler, native notifications/haptics, automatic synchronisation, inline item editor, delete/archive UI, image-binary import/rendering or legacy terminal typing/hint stages. Legacy review fields survive as metadata but do not appear as invented attempt history. Timed practice depends on the device wall clock. Whole-file CSV/JSON import is capped at 20 MB. Statistics load the personal library into memory; very large datasets need pagination/streaming work in a later milestone. Additive backups are recovery/transfer files, not bidirectional synchronisation.
+No spaced-repetition scheduler, native notifications/haptics, inline item editor, delete/archive UI, image-binary import/rendering or legacy terminal typing/hint stages. Legacy review fields survive as metadata but do not appear as invented attempt history. Timed practice depends on the device wall clock. Whole-file CSV/JSON import is capped at 20 MB. Statistics load the personal library into memory; very large datasets need pagination/streaming work in a later milestone. Additive backups are recovery/transfer files, not bidirectional synchronisation.

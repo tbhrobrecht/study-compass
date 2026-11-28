@@ -1,5 +1,7 @@
 # Live PWA deployment
 
+The backend/auth/sync feature is local and has not changed this live release. Its hosted Supabase project, migrations, email settings, deletion function and public GitHub Actions variables must be configured before a separately authorised publication. See [hosted account setup](accounts-and-sync.md).
+
 ## Address and first publication
 
 **https://tbhrobrecht.github.io/study-compass/**

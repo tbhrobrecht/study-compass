@@ -1,6 +1,7 @@
 import type { Attempt, Deck, Draft, Lecture, Library, Session, Settings, Subject } from '../domain/model';
 
 export interface StudyStorage {
+  subscribe?(listener: () => void): () => void;
   load(): Promise<Library>;
   saveSubject(value: Subject): Promise<void>;
   saveLecture(value: Lecture): Promise<void>;

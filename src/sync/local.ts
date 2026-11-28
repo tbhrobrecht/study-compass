@@ -1,0 +1,214 @@
+import { type Library, type Item, type Session, contentKey } from '../domain/model';
+import { validateLibrary } from '../domain/backup';
+import { canonical, equal, initialSyncState, keyOf, tables, type CloudRecord, type Operation, type RecordData, type SyncConflict, type UploadResult } from '../domain/sync';
+import { mergeLibraries, type MergeChoices, type MergeResult } from '../domain/merge';
+import { DexieStorage } from '../storage/dexie';
+
+export class SyncLocal {
+  constructor(readonly storage: DexieStorage) {}
+  get db() { this.storage.assertActive(); return this.storage.db; }
+  async status() {
+    return { pending: await this.db.syncOutbox.count(), conflicts: await this.db.syncConflicts.toArray(), state: await this.db.syncState.get('sync') ?? initialSyncState() };
+  }
+  async lease(owner: string, now: number) {
+    return this.db.transaction('rw', this.db.syncFlags, async () => {
+      const value = await this.db.syncFlags.get('lease');
+      const lease = value ? JSON.parse(value.value) as { owner: string; until: number } : null;
+      if (lease && lease.owner !== owner && lease.until > now) return false;
+      await this.db.syncFlags.put({ id: 'lease', value: JSON.stringify({ owner, until: now + 60_000 }) }); return true;
+    });
+  }
+  async release(owner: string) {
+    await this.db.transaction('rw', this.db.syncFlags, async () => {
+      const value = await this.db.syncFlags.get('lease');
+      if (value && JSON.parse(value.value).owner === owner) await this.db.syncFlags.delete('lease');
+    });
+  }
+  async stage(records: CloudRecord[]) {
+    await this.db.transaction('rw', [this.db.syncInbox, this.db.syncState], async () => {
+      const state = await this.db.syncState.get('sync') ?? initialSyncState();
+      let cursor = BigInt(state.pendingCursor);
+      for (const record of records) {
+        if (BigInt(record.seq) <= cursor) throw new Error('Cloud cursor did not advance.');
+        await this.db.syncInbox.put({ ...record, key: keyOf(record.entity, record.id) });
+        cursor = BigInt(record.seq);
+      }
+      await this.db.syncState.put({ ...state, pendingCursor: cursor.toString() });
+    });
+  }
+  /** Rewrite unsent foreign references after server canonical-content deduplication. */
+  private async aliasItem(oldId: string, record: CloudRecord) {
+    if (!record.data || record.entity !== 'items' || oldId === record.id) return;
+    const original = await this.db.items.get(oldId);
+    if (!original) return;
+    if (contentKey(original) !== contentKey(record.data as Item) || original.deckId !== (record.data as Item).deckId) throw new Error('Cloud duplicate has different material.');
+    const version = await this.db.syncVersions.get(keyOf('items', oldId));
+    if (version) throw new Error('Two already-synchronised item IDs have conflicting identities.');
+    await this.db.items.put(record.data as Item);
+    await this.db.items.delete(oldId);
+    await this.db.syncOutbox.delete(keyOf('items', oldId));
+    for (const session of await this.db.sessions.toArray()) if (session.queue.includes(oldId)) {
+      await this.db.sessions.put({ ...session, queue: session.queue.map(id => id === oldId ? record.id : id), revision: session.revision + 1 });
+      await this.storage.queue('sessions', [session.id]);
+    }
+    for (const attempt of await this.db.attempts.where('itemId').equals(oldId).toArray()) {
+      if (await this.db.syncVersions.get(keyOf('attempts', attempt.id))) throw new Error('Cannot remap an already-synchronised attempt.');
+      await this.db.attempts.put({ ...attempt, itemId: record.id });
+      await this.storage.queue('attempts', [attempt.id]);
+    }
+    const bookmark = await this.db.bookmarks.get(oldId);
+    if (bookmark) {
+      await this.db.bookmarks.delete(oldId); await this.db.syncOutbox.delete(keyOf('bookmarks', oldId));
+      await this.db.bookmarks.put({ ...bookmark, id: record.id }); await this.storage.queue('bookmarks', [record.id]);
+    }
+  }
+  private async putRemote(record: CloudRecord) {
+    if (record.data === null) await this.db.table(record.entity).delete(record.id);
+    else {
+      let data = record.data;
+      if (record.entity === 'sessions') {
+        const previous = await this.db.sessions.get(record.id);
+        data = { ...data, revision: Math.max(previous?.revision ?? -1, (data as Session).revision) + 1 } as Session;
+      }
+      await this.db.table(record.entity).put(data);
+    }
+  }
+  private async conflict(operation: Operation, remote: CloudRecord, reason = 'This record changed on another device.') {
+    await this.db.syncConflicts.put({ key: operation.key, entity: operation.entity, id: operation.id, local: operation.data, remote, reason });
+  }
+  async applyInbox() {
+    await this.db.transaction('rw', this.db.tables, async () => {
+      const records = await this.db.syncInbox.toArray();
+      records.sort((a, b) => tables.indexOf(a.entity) - tables.indexOf(b.entity));
+      for (const remote of records) {
+        if (remote.entity === 'items' && remote.data) {
+          const candidate = (await this.db.items.toArray()).find(i => i.id !== remote.id && i.deckId === (remote.data as Item).deckId && contentKey(i) === contentKey(remote.data as Item));
+          if (candidate) await this.aliasItem(candidate.id, remote);
+        }
+        const key = keyOf(remote.entity, remote.id);
+        const pending = await this.db.syncOutbox.get(key);
+        const previous = await this.db.syncVersions.get(key);
+        if (previous && remote.version < previous.version) continue;
+        if (pending && !equal(pending.data, remote.data)) {
+          if (pending.baseVersion !== remote.version) await this.conflict(pending, remote);
+        } else {
+          await this.putRemote(remote);
+          if (pending) await this.db.syncOutbox.delete(key);
+          await this.db.syncConflicts.delete(key);
+        }
+        await this.db.syncVersions.put({ key, version: remote.version, data: remote.data });
+      }
+      validateLibrary(await this.storage.load());
+      const state = await this.db.syncState.get('sync') ?? initialSyncState();
+      await this.db.syncState.put({ ...state, cursor: state.pendingCursor });
+      await this.db.syncInbox.clear();
+    });
+    this.storage.notify();
+  }
+  async pending(): Promise<Operation[]> {
+    const blocked = new Set((await this.db.syncConflicts.toArray()).map(c => c.key));
+    return (await this.db.syncOutbox.toArray()).filter(op => !blocked.has(op.key));
+  }
+  async acknowledge(sent: Operation[], results: UploadResult[]) {
+    if (results.length !== sent.length || sent.some(op => !results.some(r => r.opId === op.opId))) throw new Error('Cloud acknowledgement is incomplete. Changes remain queued.');
+    await this.db.transaction('rw', this.db.tables, async () => {
+      for (const result of results) {
+        const original = sent.find(o => o.opId === result.opId)!;
+        if (result.status === 'duplicate' && original.entity !== 'items') throw new Error('Cloud returned an unexpected duplicate identity.');
+        if (result.record.entity !== original.entity || result.status !== 'duplicate' && result.record.id !== original.id) throw new Error('Cloud acknowledged an unexpected record.');
+        if (['applied', 'unchanged'].includes(result.status) && !equal(original.data, result.record.data)) throw new Error('Cloud acknowledgement differs from the sent payload. Changes remain queued.');
+        if (result.status === 'duplicate') await this.aliasItem(original.id, result.record);
+        const key = keyOf(result.record.entity, result.record.id);
+        const latest = await this.db.syncOutbox.get(original.key);
+        if (result.status === 'conflict') {
+          if (latest) await this.conflict(latest, result.record);
+        } else {
+          if (latest?.opId === original.opId || latest && equal(latest.data, result.record.data)) {
+            await this.db.syncOutbox.delete(original.key);
+          } else if (latest) await this.db.syncOutbox.put({ ...latest, baseVersion: result.record.version });
+          // Never overwrite a later local edit with the earlier in-flight payload.
+          if (!latest || latest.opId === original.opId) await this.putRemote(result.record);
+          await this.db.syncConflicts.delete(original.key);
+        }
+        await this.db.syncVersions.put({ key, version: result.record.version, data: result.record.data });
+      }
+      validateLibrary(await this.storage.load());
+    });
+    this.storage.notify();
+  }
+  async resolve(key: string, choice: 'local' | 'cloud' | 'copy') {
+    await this.db.transaction('rw', this.db.tables, async () => {
+      const conflict = await this.db.syncConflicts.get(key);
+      if (!conflict) throw new Error('This conflict has already changed. Refresh the account screen.');
+      if (choice === 'local' && ['items', 'attempts'].includes(conflict.entity)) throw new Error('Immutable history cannot be overwritten. Export a backup and retain both versions through the merge flow.');
+      if (choice === 'copy') {
+        if (!conflict.local || !['items', 'attempts', 'sessions'].includes(conflict.entity)) throw new Error('This record cannot be copied.');
+        const id = crypto.randomUUID();
+        await this.db.table(conflict.entity).put({ ...conflict.local, id });
+        await this.storage.queue(conflict.entity, [id]);
+        if (conflict.entity === 'items') {
+          for (const session of await this.db.sessions.toArray()) if (session.queue.includes(conflict.id)) {
+            if (await this.db.syncVersions.get(keyOf('sessions', session.id))) throw new Error('Export a backup before resolving a material collision used in synced sessions.');
+            await this.db.sessions.put({ ...session, queue: session.queue.map(q => q === conflict.id ? id : q), revision: session.revision + 1 });
+            await this.storage.queue('sessions', [session.id]);
+          }
+          for (const attempt of await this.db.attempts.where('itemId').equals(conflict.id).toArray()) {
+            if (await this.db.syncVersions.get(keyOf('attempts', attempt.id))) throw new Error('Synced history cannot be rewritten. Export a backup before resolving this collision.');
+            await this.db.attempts.put({ ...attempt, itemId: id }); await this.storage.queue('attempts', [attempt.id]);
+          }
+          const bookmark = await this.db.bookmarks.get(conflict.id);
+          if (bookmark) { await this.db.bookmarks.delete(conflict.id); await this.db.bookmarks.put({ ...bookmark, id }); await this.storage.queue('bookmarks', [id]); }
+        }
+        if (conflict.entity === 'sessions') {
+          for (const attempt of await this.db.attempts.where('sessionId').equals(conflict.id).toArray()) {
+            if (await this.db.syncVersions.get(keyOf('attempts', attempt.id))) continue;
+            await this.db.attempts.put({ ...attempt, sessionId: id }); await this.storage.queue('attempts', [attempt.id]);
+          }
+        }
+        await this.putRemote(conflict.remote); await this.db.syncOutbox.delete(key);
+      } else if (choice === 'cloud') {
+        await this.putRemote(conflict.remote); await this.db.syncOutbox.delete(key);
+      } else {
+        const pending = await this.db.syncOutbox.get(key);
+        if (!pending) throw new Error('Local change is no longer available.');
+        await this.db.syncOutbox.put({ ...pending, opId: crypto.randomUUID(), baseVersion: conflict.remote.version });
+      }
+      validateLibrary(await this.storage.load());
+      await this.db.syncConflicts.delete(key);
+    });
+    this.storage.notify();
+  }
+  async preview(source: Library, choices: MergeChoices = {}): Promise<MergeResult & { expected: string }> {
+    const current = await this.storage.load();
+    return { ...mergeLibraries(current, source, choices), expected: canonical(current) };
+  }
+  async merge(source: Library, choices: MergeChoices, expected: string) {
+    await this.db.transaction('rw', this.db.tables, async () => {
+      const current = await this.storage.load();
+      if (canonical(current) !== expected) throw new Error('The account library changed. Review a fresh merge preview.');
+      const merged = mergeLibraries(current, source, choices);
+      if (merged.conflicts.some(c => c.immutable ? choices[c.key] !== 'copy' : !['account', 'incoming'].includes(choices[c.key]))) throw new Error('Choose how to handle every conflicting record.');
+      for (const entity of tables) {
+        const changed = (merged.library[entity] as RecordData[]).filter(row => !equal(row, current[entity].find(r => r.id === row.id)));
+        await this.db.table(entity).bulkPut(changed);
+        await this.storage.queue(entity, changed.map(r => r.id));
+      }
+    });
+    this.storage.notify();
+  }
+  async markSuccess(now: string) {
+    const state = await this.db.syncState.get('sync') ?? initialSyncState();
+    await this.db.syncState.put({ ...state, lastSuccess: now, retries: 0, retryAt: 0 });
+    if (!await this.db.syncOutbox.count() && !await this.db.syncConflicts.count()) {
+      for (const flag of await this.db.syncFlags.toArray()) if (flag.id.startsWith('migration:') && flag.value === 'pending') await this.db.syncFlags.put({ ...flag, value: now });
+    }
+  }
+  async markFailure(now: number, random = Math.random) {
+    const state = await this.db.syncState.get('sync') ?? initialSyncState();
+    const retries = state.retries + 1;
+    const delay = Math.min(60_000, 1000 * 2 ** Math.min(retries - 1, 6)) + Math.floor(random() * 1000);
+    await this.db.syncState.put({ ...state, retries, retryAt: now + delay });
+  }
+}
+
+export type { SyncConflict };

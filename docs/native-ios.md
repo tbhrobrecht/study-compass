@@ -1,5 +1,7 @@
 # Future native iOS migration
 
+The optional account milestone adds `AuthPort`, `CloudPort` and token-storage boundaries. Before native release, implement an allowlisted universal/app-link PKCE callback and a secure Keychain token adapter; test app URL opening, refresh, background/reconnect and logout on a real iPhone. See [account/native boundaries](accounts-and-sync.md). Web localStorage token persistence is not the native security implementation.
+
 This milestone configures Capacitor but does not include a generated `ios/` project, native SQLite adapter, native build, signing setup or device validation. Windows PWA development cannot verify a native iOS binary.
 
 ## Build and signing prerequisites

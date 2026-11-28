@@ -2,6 +2,10 @@
 
 A mobile-first, offline-first study app for short pockets of focus. Built for a personal iPhone workflow with React, TypeScript, Vite, Ionic React, Capacitor and Dexie/IndexedDB. No backend, account, analytics, external fonts or AI service is required.
 
+Optional Supabase email accounts and offline-first cloud sync are implemented on this branch. See [accounts, database setup and sync recovery](docs/accounts-and-sync.md). Guest mode still works without configuration. This backend milestone has not been deployed; the live release below remains unchanged.
+
+The [backend delivery report](docs/backend-milestone.md) records implementation, automated validation and remaining hosted/native release work.
+
 **Live app:** [tbhrobrecht.github.io/study-compass](https://tbhrobrecht.github.io/study-compass/). Open this address in Safari on your iPhone and add it to the Home Screen. Import a backup in the installed app to transfer your existing local library. See [deployment and phone setup](docs/deployment.md).
 
 ## Run on Windows

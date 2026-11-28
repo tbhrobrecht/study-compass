@@ -2,7 +2,7 @@
 
 ## Scope
 
-Offline-first personal study PWA. Keep it usable without accounts, servers, subscriptions, telemetry or external AI services. Maintain Windows development support. Do not commit, push or publish unless the user explicitly requests it.
+Offline-first personal study PWA. Guest mode must work without accounts or servers. Optional Supabase accounts synchronise explicitly associated data; never require sign-in to access a guest library. Avoid subscriptions, telemetry and external AI services. Maintain Windows development support. Do not commit, push or publish unless the user explicitly requests it.
 
 ## Structure
 
@@ -19,6 +19,9 @@ Offline-first personal study PWA. Keep it usable without accounts, servers, subs
 - Import into a deck atomically; do not replace existing study material or attempts. Compare canonical content for duplicates, scoped to the destination deck. Keep stable random IDs after first insertion.
 - Commit attempts and session state together; check expected revision to reject stale windows. Never silently reset storage when an operation fails.
 - Backups are versioned and runtime validated, including references and scores. Restore additively in one transaction; reject immutable ID conflicts. Never clear tables as a shortcut.
+- Account caches are separate databases. Revoke access and unmount the old account before switching scope. Never expose a previous account's library through guest mode.
+- Account writes and their outbox entries commit in one local transaction. Cloud acknowledgements must not discard newer edits. Use server versions for conflicts, never client timestamps for last-write-wins.
+- Only publishable/anon Supabase keys belong in Vite configuration. Privileged credentials are restricted to server-side Edge Functions. Cloud ownership always comes from auth.uid(), never a supplied owner ID.
 - Keep old database schema versions. Add explicit versioned upgrades and migration tests for data-shape changes. Never fix a migration by deleting the database.
 - Legacy optional CSV columns must survive import/export as metadata. Legacy paths are data, never executable or automatically fetched content.
 - Render text through React; never use untrusted HTML. Keep bundles, icons and fonts local for offline use.
