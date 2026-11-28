@@ -10,11 +10,11 @@ for (const [name, size] of [['icon-192', 192], ['icon-512', 512], ['maskable-512
   const pixels = Buffer.alloc((size * 4 + 1) * size);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const u = (x + .5) / size, v = (y + .5) / size, r = Math.hypot(u - .5, v - .5);
-    let rgb = [18, 59, 54];
-    if (Math.abs(r - .32) < .008 || Math.abs(r - .275) < .002) rgb = [83, 124, 107];
-    if (inside(u, v, [[.64, .27], [.57, .58], [.36, .73], [.43, .42]])) rgb = [147, 184, 146];
-    if (inside(u, v, [[.64, .27], [.57, .58], [.5, .5], [.43, .42]])) rgb = [216, 239, 159];
-    if (r < .022) rgb = [246, 251, 239];
+    let rgb = [0, 101, 189];
+    if (Math.abs(r - .32) < .008 || Math.abs(r - .275) < .002) rgb = [132, 187, 243];
+    if (inside(u, v, [[.64, .27], [.57, .58], [.36, .73], [.43, .42]])) rgb = [176, 214, 252];
+    if (inside(u, v, [[.64, .27], [.57, .58], [.5, .5], [.43, .42]])) rgb = [255, 255, 255];
+    if (r < .022) rgb = [255, 255, 255];
     const i = y * (size * 4 + 1) + 1 + x * 4;
     pixels[i] = rgb[0]; pixels[i + 1] = rgb[1]; pixels[i + 2] = rgb[2]; pixels[i + 3] = 255;
   }

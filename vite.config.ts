@@ -24,7 +24,7 @@ export default defineConfig({
       name: 'StudyCompass', short_name: 'StudyCompass',
       description: 'Offline study, one question at a time.',
       start_url: './', scope: './', display: 'standalone',
-      background_color: '#f3f6f5', theme_color: '#123b36',
+      background_color: '#f4f6f9', theme_color: '#ffffff',
       icons: [
         { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
         { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },

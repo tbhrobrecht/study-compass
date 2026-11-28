@@ -77,7 +77,7 @@ test('imports both legacy CSV types with validation, duplicates and export', asy
 });
 
 test('flashcards repeat forgotten cards and record recall history', async ({ page }) => {
-  await example(page); await page.getByRole('button', { name: /Flashcards Reveal/ }).click();
+  await example(page); await page.getByRole('button', { name: /^Flashcards/ }).click();
   const term = await page.locator('.question-text').innerText();
   await page.getByRole('button', { name: 'Reveal answer', exact: true }).click();
   await expect(page.locator('.definition')).toBeVisible();
@@ -89,12 +89,12 @@ test('flashcards repeat forgotten cards and record recall history', async ({ pag
   await expect(page.locator('.question-text')).toHaveText(term);
   await page.getByRole('button', { name: 'Reveal answer', exact: true }).click();
   await page.getByRole('button', { name: 'Easy', exact: true }).click();
-  await expect(page.getByText('SESSION COMPLETE', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Session complete' })).toBeVisible();
   await expect(page.getByText('3.00 / 4 points', { exact: false })).toBeVisible();
 });
 
 test('exam hides feedback, resumes, and scores unattempted questions on finish', async ({ page }) => {
-  await example(page); await page.getByRole('button', { name: /Mock exam Find/ }).click();
+  await example(page); await page.getByRole('button', { name: /^Mock exam/ }).click();
   await page.getByLabel('Question count').fill('3');
   await page.getByRole('button', { name: 'Start mock exam' }).click();
   await page.locator('.answer').first().click();
@@ -103,21 +103,21 @@ test('exam hides feedback, resumes, and scores unattempted questions on finish',
   await expect(page.getByText('2 of 3', { exact: true })).toBeVisible();
   await page.reload(); await expect(page.getByText('2 of 3', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Finish exam now' }).click();
-  await expect(page.getByText('EXAM COMPLETE', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Exam complete' })).toBeVisible();
   await expect(page.getByText(/\/ 3 points/)).toBeVisible();
   await expect(page.getByText('Unanswered', { exact: false }).first()).toBeVisible();
 });
 
 test('timed exam expires after being left and resumed', async ({ page }) => {
   await page.clock.install();
-  await example(page); await page.getByRole('button', { name: /Mock exam Find/ }).click();
+  await example(page); await page.getByRole('button', { name: /^Mock exam/ }).click();
   await page.getByLabel('Question count').fill('2');
   await page.getByLabel('Time limit (minutes)').fill('1');
   await page.getByRole('button', { name: 'Start mock exam' }).click();
   await page.getByRole('button', { name: 'Save & leave' }).click();
   await page.clock.fastForward(61_000);
   await page.getByRole('button', { name: /Pick up where you left off/ }).click();
-  await expect(page.getByText('EXAM COMPLETE', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Exam complete' })).toBeVisible();
   await expect(page.getByText('0.00 / 2 points', { exact: false })).toBeVisible();
 });
 
@@ -159,4 +159,64 @@ test('layouts fit narrow and wide screens with accessible touch controls', async
   await page.screenshot({ path: test.info().outputPath('practice-mobile.png'), fullPage: true });
   const answers = page.locator('.answer');
   for (const a of await answers.all()) { const b = await a.boundingBox(); expect(b!.height).toBeGreaterThanOrEqual(44); }
+});
+
+test('header theme switch and settings stay in sync with the device preference', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  const root = page.locator('html');
+  const themeColor = page.locator('meta[name="theme-color"]');
+  const day = page.getByRole('button', { name: 'Switch to day mode' });
+  const night = page.getByRole('button', { name: 'Switch to night mode' });
+  await expect(root).toHaveClass(/ion-palette-dark/);
+  await expect(themeColor).toHaveAttribute('content', '#101318');
+  await expect(day).toBeEnabled();
+  await day.press('Enter');
+  await expect(night).toBeFocused();
+  await expect(themeColor).toHaveAttribute('content', '#ffffff');
+  await page.reload();
+  await expect(night).toBeEnabled();
+  await expect(root).not.toHaveClass(/ion-palette-dark/);
+
+  await nav(page, 'Settings');
+  const mode = page.getByLabel('Colour mode');
+  await expect(mode).toHaveValue('light');
+  await mode.selectOption('system');
+  await expect(day).toBeEnabled();
+  await expect(root).toHaveClass(/ion-palette-dark/);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(night).toBeEnabled();
+  await expect(root).not.toHaveClass(/ion-palette-dark/);
+});
+
+test('subject shortcuts show which material will be practised', async ({ page }) => {
+  await example(page);
+  const subject = page.getByRole('button', { name: /^Management foundations/ });
+  await subject.click();
+  const filters = page.locator('summary').filter({ hasText: 'Choose what to practise' });
+  await expect(filters).toBeFocused();
+  await expect(filters).toContainText('Management foundations');
+  await expect(subject).toHaveAttribute('aria-pressed', 'true');
+  await filters.click();
+  await page.getByLabel('Focus').selectOption('bookmarked');
+  await expect(filters).toContainText('Bookmarked');
+  await expect(page.getByRole('button', { name: 'Start Quick Practice' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(subject).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('button', { name: 'Start Quick Practice' })).toBeEnabled();
+});
+
+test('keyboard focus follows answer feedback and the next question', async ({ page }) => {
+  await example(page);
+  await page.getByRole('button', { name: 'Start Quick Practice' }).click();
+  const answer = page.getByRole('group', { name: 'Answer options' }).getByRole('button').first();
+  await answer.press('Space');
+  await expect(answer).toHaveAttribute('aria-pressed', 'true');
+  await expect(answer).toBeFocused();
+  await page.getByRole('button', { name: 'Check answer' }).press('Enter');
+  await expect(page.locator('.feedback')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Next question' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.question-text')).toBeFocused();
 });

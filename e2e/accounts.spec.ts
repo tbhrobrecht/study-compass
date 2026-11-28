@@ -36,7 +36,16 @@ test('registration, explicit guest merge, two devices, offline replay, persisten
     await expect(page.getByLabel('Account sync status')).toContainText(email);
     console.log('Browser registered; downloading account.');
     const signed=await publicClient.auth.signInWithPassword({email,password});ids.push(signed.data.user!.id);
-    await nav(page,'Settings');await expect.poll(async()=>account(page).getByRole('alert').allTextContents()).toEqual([]);await account(page).getByRole('button',{name:'Review local library merge'}).click();
+    await nav(page,'Settings');await expect.poll(async()=>account(page).getByRole('alert').allTextContents()).toEqual([]);
+    const reviewMerge = account(page).getByRole('button', { name: 'Review local library merge' });
+    await expect(reviewMerge).toBeEnabled();
+    await reviewMerge.press('Enter');
+    const mergeDialog = page.getByRole('dialog', { name: 'Review library merge' });
+    await expect(mergeDialog.getByRole('heading')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(mergeDialog).toHaveCount(0);
+    await expect(reviewMerge).toBeFocused();
+    await reviewMerge.click();
     await page.getByRole('dialog',{name:'Review library merge'}).getByRole('button',{name:'Confirm merge'}).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);await expect(page.getByLabel('Account sync status')).toContainText('Up to date · 0 pending',{timeout:30000});
     await nav(page,'Study');await expect(page.getByRole('button',{name:'Start Quick Practice'})).toBeEnabled();
