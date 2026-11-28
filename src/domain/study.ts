@@ -1,0 +1,45 @@
+import { type Attempt, type Filter, type Item, type Library, type Session } from './model';
+import { optionOrder, shuffled } from './assessment';
+
+export function latestAttempts(attempts: readonly Attempt[]): Map<string, Attempt> {
+  const latest = new Map<string, Attempt>();
+  for (const a of attempts) if (!latest.has(a.itemId) || latest.get(a.itemId)!.at <= a.at) latest.set(a.itemId, a);
+  return latest;
+}
+export function selectItems(library: Library, filter: Filter, kind?: Item['kind']): Item[] {
+  const decks = new Set(library.decks.filter(d => (!filter.subjectId || d.subjectId === filter.subjectId) && (!filter.lectureId || d.lectureId === filter.lectureId) && (!filter.deckId || d.id === filter.deckId)).map(d => d.id));
+  const latest = latestAttempts(library.attempts);
+  const bookmarked = new Set(library.bookmarks.map(b => b.id));
+  return library.items.filter(i => decks.has(i.deckId) && (!kind || i.kind === kind) &&
+    (filter.target !== 'incorrect' || (latest.has(i.id) && !latest.get(i.id)!.perfect)) &&
+    (filter.target !== 'bookmarked' || bookmarked.has(i.id)));
+}
+export function startSession(mode: Session['mode'], items: Item[], filter: Filter, policy: Session['policy'], id: string, now: string, count = items.length, minutes = 0): Session {
+  if (!items.length) throw new Error('No matching study material. Import a deck or change your filters.');
+  const queue = shuffled(items).slice(0, mode === 'exam' ? Math.max(1, Math.min(count, items.length)) : items.length);
+  return { id, mode, status: 'active', queue: queue.map(i => i.id), index: 0, selected: [],
+    optionOrder: queue[0].kind === 'mcq' ? optionOrder(queue[0]) : [], revealed: false, answered: false,
+    policy, filter: { ...filter }, startedAt: now, questionStartedAt: now, updatedAt: now,
+    deadline: mode === 'exam' && minutes > 0 ? new Date(Date.parse(now) + minutes * 60_000).toISOString() : null, revision: 0 };
+}
+export function nextQuestion(session: Session, items: readonly Item[], now: string): Session {
+  let queue = [...session.queue];
+  let index = session.index + 1;
+  let status = session.status;
+  if (index >= queue.length) {
+    if (session.mode === 'quick') { queue = shuffled(queue); index = 0; }
+    else { status = 'complete'; index = queue.length; }
+  }
+  const item = items.find(i => i.id === queue[index]);
+  return { ...session, queue, index, status, selected: [], optionOrder: item?.kind === 'mcq' ? optionOrder(item) : [],
+    answered: false, revealed: false, questionStartedAt: now, updatedAt: now, revision: session.revision + 1 };
+}
+export function statistics(items: readonly Item[], attempts: readonly Attempt[]) {
+  const ids = new Set(items.map(i => i.id));
+  const relevant = attempts.filter(a => ids.has(a.itemId));
+  const latest = latestAttempts(relevant);
+  return { total: items.length, reviewed: latest.size, attempts: relevant.length,
+    accuracy: relevant.length ? relevant.filter(a => a.perfect).length / relevant.length : null,
+    average: relevant.length ? relevant.reduce((sum, a) => sum + a.score, 0) / relevant.length : null,
+    incorrect: [...latest.values()].filter(a => !a.perfect).length };
+}
