@@ -105,7 +105,7 @@ describe('portable backup and restore', () => {
   });
   it('rejects unknown versions, malformed JSON, missing fields and invalid timestamps', () => {
     const valid = createBackup(fixture(), now);
-    expect(() => parseBackup(valid.replace('"version": 1', '"version": 99'))).toThrow();
+    expect(() => parseBackup(valid.replace('"version": 2', '"version": 99'))).toThrow();
     expect(() => parseBackup('{')).toThrow(); expect(() => parseBackup('{}')).toThrow();
     expect(() => parseBackup(valid.replace(now, 'yesterday'))).toThrow();
   });

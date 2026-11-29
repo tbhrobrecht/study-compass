@@ -13,7 +13,22 @@ export const policies: Record<Policy, { name: string; description: string }> = {
   penalised: { name: 'Penalised partial credit', description: 'max(0, (correct selections − incorrect selections) ÷ correct answers).' },
   legacy: { name: 'Legacy CLI', description: 'Multi-answer: max(0, correct selections ÷ correct answers − 0.25 × incorrect selections). Single-answer: exact match.' },
 };
-export const SubjectSchema = z.object({ id: Id, name: Text });
+export const CategorySchema = z.enum(['languages', 'subjects']);
+export type Category = z.infer<typeof CategorySchema>;
+export const DirectionSchema = z.enum(['target-first', 'reference-first']);
+export type Direction = z.infer<typeof DirectionSchema>;
+
+// Language tags are validated and canonicalised by the authoring UI. Keep the
+// persisted shape portable across browsers, backups and PostgreSQL.
+const LocaleSchema = z.string().max(63).regex(/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/);
+export const LanguageSchema = z.object({ targetLocale: LocaleSchema, referenceLocale: LocaleSchema });
+export const ExerciseSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('translation-cards'), direction: DirectionSchema }),
+  z.object({ type: z.literal('typed-translation'), direction: DirectionSchema }),
+]);
+export type Exercise = z.infer<typeof ExerciseSchema>;
+export const typedAnswerLimit = 100_000;
+export const SubjectSchema = z.object({ id: Id, name: Text, language: LanguageSchema.optional() });
 export const LectureSchema = z.object({ id: Id, subjectId: Id, name: Text });
 export const DeckSchema = z.object({ id: Id, subjectId: Id, lectureId: Id.nullable(), name: Text, createdAt: Timestamp });
 const baseItem = { id: Id, deckId: Id, createdAt: Timestamp, metadata: z.record(z.string(), z.string()).default({}) };
@@ -33,14 +48,14 @@ export type Draft = Omit<Card, 'id' | 'deckId' | 'createdAt'> | Omit<Question, '
 export const AttemptSchema = z.object({
   id: Id, sessionId: Id, itemId: Id, at: Timestamp, responseMs: z.number().finite().nonnegative(),
   selected: z.array(AnswerId).max(4), score: z.number().finite().min(0).max(1),
-  perfect: z.boolean(), policy: Policy, recall: z.enum(['again', 'hard', 'good', 'easy']).nullable(),
+  perfect: z.boolean(), policy: Policy, typedAnswer: z.string().max(typedAnswerLimit).optional(), recall: z.enum(['again', 'hard', 'good', 'easy']).nullable(),
 });
 export type Attempt = z.infer<typeof AttemptSchema>;
-export const FilterSchema = z.object({ subjectId: z.string(), lectureId: z.string(), deckId: z.string(), target: z.enum(['all', 'incorrect', 'bookmarked']) });
+export const FilterSchema = z.object({ subjectId: z.string(), lectureId: z.string(), deckId: z.string(), category: CategorySchema.optional(), target: z.enum(['all', 'incorrect', 'bookmarked']) });
 export type Filter = z.infer<typeof FilterSchema>;
 export const defaultFilter: Filter = { subjectId: '', lectureId: '', deckId: '', target: 'all' };
 export const SessionSchema = z.object({
-  id: Id, mode: z.enum(['quick', 'cards', 'exam']), status: z.enum(['active', 'complete']),
+  id: Id, mode: z.enum(['quick', 'cards', 'exam']), exercise: ExerciseSchema.optional(), status: z.enum(['active', 'complete']),
   queue: z.array(Id).min(1).max(100_000), index: z.number().int().nonnegative(),
   selected: z.array(AnswerId).max(4), optionOrder: z.array(AnswerId).max(4),
   revealed: z.boolean(), answered: z.boolean(), policy: Policy, filter: FilterSchema,
@@ -50,7 +65,7 @@ export const SessionSchema = z.object({
 export type Session = z.infer<typeof SessionSchema>;
 export const BookmarkSchema = z.object({ id: Id, at: Timestamp });
 export type Bookmark = z.infer<typeof BookmarkSchema>;
-export const SettingsSchema = z.object({ id: z.literal('preferences'), theme: z.enum(['system', 'light', 'dark']) });
+export const SettingsSchema = z.object({ id: z.literal('preferences'), theme: z.enum(['system', 'light', 'dark']), autoPronounce: z.boolean().optional() });
 export type Settings = z.infer<typeof SettingsSchema>;
 export interface Library {
   subjects: Subject[]; lectures: Lecture[]; decks: Deck[]; items: Item[];

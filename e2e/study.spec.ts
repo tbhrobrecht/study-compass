@@ -3,7 +3,8 @@ import { offlineHost } from './offline-host';
 
 async function example(page: Page, url = '/') {
   await page.goto(url);
-  await page.getByRole('button', { name: 'Try the example deck' }).click();
+  // The offline-ready banner can move the hero while the browser installs its worker.
+  await page.getByRole('button', { name: 'Try the example deck' }).press('Enter');
   await expect(page.getByRole('button', { name: 'Start Quick Practice' })).toBeEnabled();
 }
 async function nav(page: Page, name: string) { await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click(); }
@@ -44,14 +45,14 @@ test('imports both legacy CSV types with validation, duplicates and export', asy
   await page.getByRole('button', { name: 'New subject', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Microeconomics');
   await page.getByRole('button', { name: 'Save subject' }).click();
-  await page.getByRole('button', { name: 'New lecture', exact: true }).click();
+  await page.getByRole('button', { name: 'New topic', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Supply & demand');
-  await page.getByRole('button', { name: 'Save lecture' }).click();
-  await page.getByRole('button', { name: 'New deck', exact: true }).click();
+  await page.getByRole('button', { name: 'Save topic' }).click();
+  await page.getByRole('button', { name: 'New learning set', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Week 1');
-  await page.getByRole('combobox', { name: 'Lecture', exact: true }).selectOption({ label: 'Supply & demand' });
-  await page.getByRole('button', { name: 'Save deck' }).click();
-  await page.getByLabel('Destination deck').selectOption({ label: 'Microeconomics / Week 1' });
+  await page.getByRole('combobox', { name: 'Topic', exact: true }).selectOption({ label: 'Supply & demand' });
+  await page.getByRole('button', { name: 'Save learning set' }).click();
+  await page.getByLabel('Destination learning set').selectOption({ label: 'Microeconomics / Week 1' });
   const upload = page.getByLabel('Choose CSV file');
   const csv = Buffer.from('term,definition,formula\nElasticity,"A response,\nwith a second line.","ε = %ΔQ / %ΔP"\nElasticity,"A response,\nwith a second line.","ε = %ΔQ / %ΔP"');
   // A preview can render before the shared persistence action releases the picker.

@@ -8,7 +8,8 @@ import { SyncLocal } from '../src/sync/local';
 import { SyncCoordinator } from '../src/sync/coordinator';
 import { normaliseRecord, tables, type Operation } from '../src/domain/sync';
 import { fixture, now } from './fixtures';
-import { emptyLibrary } from '../src/domain/model';
+import { startSession } from '../src/domain/study';
+import { defaultFilter, emptyLibrary, type Card } from '../src/domain/model';
 
 // Opt-in: this suite can create/delete ONLY disposable users on the isolated
 // project. The administrative key stays in this Node test process, never Vite.
@@ -81,6 +82,33 @@ describe.skipIf(process.env.STUDYCOMPASS_SUPABASE_TEST !== '1')('real local Supa
     const [laptop,phone]=devices;await laptop.storage.restore(library);await laptop.sync.sync(true);
     expect(laptop.sync.getSnapshot().error).toBeNull();expect((await laptop.local.status()).pending).toBe(0);
     await phone.sync.sync(true);expect(phone.sync.getSnapshot().error).toBeNull();expect((await phone.storage.load()).items).toEqual((await laptop.storage.load()).items);
+  });
+  it('round trips language payloads and validates typed scores and direction in Postgres', async () => {
+    const subject = { id: 'lang-fr', name: 'French', language: { targetLocale: 'fr-FR', referenceLocale: 'en' } };
+    const deck = { id: 'lang-deck', name: 'Coffee', subjectId: subject.id, lectureId: null, createdAt: now };
+    const card: Card = { id: 'lang-card', deckId: deck.id, kind: 'card', term: 'Café', definition: 'Coffee', formula: '', createdAt: now, metadata: {} };
+    const session = startSession('cards', [card], { ...defaultFilter, category: 'languages' }, 'penalised', 'lang-session', now, 1, 0,
+      { type: 'typed-translation', direction: 'reference-first' });
+    const attempt = { id: 'lang-attempt', sessionId: session.id, itemId: card.id, at: now, responseMs: 1,
+      selected: [], score: 1, perfect: true, policy: session.policy, recall: null, typedAnswer: '  Cafe\u0301  ' };
+    const push = (operations: unknown[]) => b.rpc('study_sync_push', { p_operations: operations });
+    const initial = await push([
+      op('subjects', subject.id, subject), op('decks', deck.id, deck), op('items', card.id, card),
+      op('sessions', session.id, { ...session, answered: true }), op('attempts', attempt.id, attempt),
+      op('settings', 'preferences', { id: 'preferences', theme: 'dark', autoPronounce: true }),
+    ]);
+    expect(initial.error?.message).toBeUndefined();
+    const snapshot = await b.rpc('study_sync_pull', { p_after: 0, p_limit: 200 });
+    expect(snapshot.error?.message).toBeUndefined();
+    expect(snapshot.data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ entity: 'subjects', data: subject }),
+      expect.objectContaining({ entity: 'attempts', data: attempt }),
+    ]));
+    const forged = { ...attempt, id: 'lang-forged', typedAnswer: 'Coffee' };
+    expect((await push([op('attempts', forged.id, forged)])).error?.message).toMatch(/score/i);
+    expect((await push([op('sessions', session.id, { ...session, exercise: { ...session.exercise, direction: 'target-first' } }, 1)])).error?.message).toMatch(/direction/i);
+    expect((await push([op('subjects', subject.id, { id: subject.id, name: subject.name }, 1)])).error?.message).toMatch(/category/i);
+    expect((await push([op('settings', 'preferences', { id: 'preferences', theme: 'dark', autoPronounce: 'yes' }, 1)])).error?.message).toMatch(/pronunciation/i);
   });
   it('supports password reset and deletes only the authenticated user with all owned cloud rows',async()=>{
     const reset=await a.auth.resetPasswordForEmail(email,{redirectTo:'http://127.0.0.1:4173/'});expect(reset.error).toBeNull();

@@ -1,5 +1,5 @@
 import { contentKey, type Library } from './model';
-import { validateLibrary } from './backup';
+import { checkGroupCategories, validateLibrary } from './backup';
 import { equal, keyOf, tables, normaliseRecord, type Entity, type RecordData } from './sync';
 
 export interface MergeConflict { key: string; entity: Entity; id: string; local: RecordData; incoming: RecordData; immutable: boolean }
@@ -9,6 +9,7 @@ export interface MergeResult { library: Library; conflicts: MergeConflict[]; dup
 /** A non-destructive merge preview. The caller must explicitly resolve every conflict. */
 export function mergeLibraries(current: Library, source: Library, choices: MergeChoices = {}, makeId = () => crypto.randomUUID()): MergeResult {
   validateLibrary(current); validateLibrary(source);
+  checkGroupCategories(current, source);
   const incoming = structuredClone(source);
   const result = structuredClone(current);
   const conflicts: MergeConflict[] = [];
@@ -40,12 +41,12 @@ export function mergeLibraries(current: Library, source: Library, choices: Merge
       if (!existing) { rows.push(row); added++; continue; }
       if (equal(normaliseRecord(entity, existing), normaliseRecord(entity, row)) || entity === 'bookmarks') continue;
       const immutable = entity === 'sessions' && 'queue' in existing && 'queue' in row &&
-        (existing.mode !== row.mode || existing.policy !== row.policy || !equal([...new Set(existing.queue)].sort(), [...new Set(row.queue)].sort()));
+        (existing.mode !== row.mode || !equal(existing.exercise, row.exercise) || existing.policy !== row.policy || !equal([...new Set(existing.queue)].sort(), [...new Set(row.queue)].sort()));
       const key = keyOf(entity, row.id);
       conflicts.push({ key, entity, id: row.id, local: existing, incoming: row, immutable });
       if (immutable && choices[key] === 'copy') {
         // Re-importing a previously copied backup must reuse that copied session.
-        const matching = 'queue' in row ? result.sessions.find(s => s.id !== row.id && s.startedAt === row.startedAt && s.mode === row.mode && s.policy === row.policy && equal([...new Set(s.queue)].sort(), [...new Set(row.queue)].sort())) : undefined;
+        const matching = 'queue' in row ? result.sessions.find(s => s.id !== row.id && s.startedAt === row.startedAt && s.mode === row.mode && equal(s.exercise, row.exercise) && s.policy === row.policy && equal([...new Set(s.queue)].sort(), [...new Set(row.queue)].sort())) : undefined;
         const id = matching?.id ?? makeId(); sessionAliases.set(row.id, id);
         const copy = { ...row, id } as RecordData;
         if (!matching) { rows.push(copy); added++; }

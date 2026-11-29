@@ -34,23 +34,25 @@ The Network URL from the development server can preview the UI over local Wi-Fi 
 
 ## Study
 
-- **Study:** start Quick Practice immediately, reveal and rate flashcards, or configure a mock exam. Expand **Choose what to practise** for subject, lecture, deck, incorrect-question and bookmark filters. Filters apply to new sessions; an existing session resumes its saved selection and policy.
+Choose **Subjects** or **Languages** in Study, Library, and Progress. Both categories support flashcards and questions. Languages adds bidirectional translation, typed answers, and pronunciation. See [learning categories](docs/learning-categories.md).
+
+- **Study:** start Quick Practice immediately, reveal and rate flashcards, or configure a mock exam. Expand **Choose what to practise** for language or subject, topic, learning set, incorrect-question and bookmark filters. Filters apply to new sessions; an existing session resumes its saved selection and policy.
 - **Quick Practice:** choose answers, tap **Check answer**, read feedback, then tap **Next question**. Multi-answer questions allow several selections. Option order is randomised once per question and stored; True/False remains fixed. Practice cycles indefinitely.
 - **Flashcards:** tap the card or **Reveal answer**. Rate Again, Hard, Good or Easy. Again cards return at the end until remembered. Every rating is stored. This milestone does not schedule SM-2 reviews.
-- **Mock exam:** choose subject/lecture/deck, question count, time limit (0 = none) and scoring policy. The count is capped to available unique questions. No feedback appears during the exam. Finishing grades the saved current selection and records unanswered questions with zero points. Timers continue while closed; expiry is checked on reopening.
-- **Progress:** subject/deck statistics, seven-day activity, recall/score history, saved sessions, exam results and mistake review. Exact recall is tracked separately from partial credit.
-- Sessions automatically resume on startup. **Save & leave** returns home without discarding them; the home Resume action opens the most recently updated active session. Other sessions remain in Progress.
+- **Mock exam:** choose a language or subject, topic and learning set, question count, time limit (0 = none) and scoring policy. The count is capped to available unique questions. No feedback appears during the exam. Finishing grades the saved current selection and records unanswered questions with zero points. Timers continue while closed; expiry is checked on reopening.
+- **Progress:** language, subject, and learning set statistics, seven-day activity, recall/score history, saved sessions, exam results and mistake review. Exact recall is tracked separately from partial credit.
+- Sessions automatically resume on startup. **Save & leave** returns home without discarding them; the home Resume action opens the most recently updated active session in the selected category. Other sessions remain in Progress.
 
 ## Import existing material
 
-1. In **Library**, create a subject, optionally a lecture, then a deck.
-2. Choose the destination deck under **Import a CSV**, then select a UTF-8 CSV file from Windows or the iPhone Files picker.
+1. In **Library**, create a language or subject, optionally a topic, then a learning set.
+2. Choose the destination learning set under **Import a CSV**, then select a UTF-8 CSV file from Windows or the iPhone Files picker.
 3. Review the row preview, errors, metadata warnings and duplicate count. Fix all errors before importing; partial invalid files are never committed.
 4. Tap **Import … new items**. Existing IDs, answers and review history remain intact. Importing the same content into another deck creates an independent study set.
 
 Both two-column vocabulary and optional formula formats work, as do original and explanation-extended MCQ files. Standard quoted commas, escaped quotes, multiline text and mathematical symbols are supported. Download example files from the import panel, or see [CSV formats](docs/csv-formats.md).
 
-Use **Edit subject**, lecture **Edit**, and deck **Edit** to rename or reorganise your collection. Move a deck by changing its subject and lecture. A lecture containing decks must be emptied before changing its subject. Under a deck’s **View & export**, export questions or cards as separate CSV files. CSV exports contain content and retained legacy metadata; full StudyCompass progress travels in JSON backups.
+Use **Edit** to rename or reorganise your collection. Move a learning set by changing its language or subject and topic. Move sets out of a topic before changing its language or subject. Under a learning set’s **View & export**, export questions or cards as separate CSV files. CSV exports contain content and retained legacy metadata; full StudyCompass progress travels in JSON backups.
 
 ## Back up and restore
 

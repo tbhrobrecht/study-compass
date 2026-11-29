@@ -3,13 +3,15 @@ import { IonApp, IonContent, IonFooter, IonHeader, IonIcon, IonPage, IonToolbar 
 import { homeOutline, libraryOutline, statsChartOutline, settingsOutline, compassOutline, layersOutline, documentTextOutline, flashOutline, arrowForwardOutline, chevronForwardOutline, optionsOutline, moonOutline, sunnyOutline } from 'ionicons/icons';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { Capacitor } from '@capacitor/core';
-import { type AnswerId, type Attempt, type Filter, type Item, type Library as LibraryData, type Policy, type Session, defaultFilter, emptyLibrary, policies, prompt } from '../domain/model';
-import { evaluate } from '../domain/assessment';
-import { nextQuestion, selectItems, startSession, statistics } from '../domain/study';
+import { type AnswerId, type Attempt, type Category, type Direction, type Filter, type Item, type Library as LibraryData, type Policy, type Session, defaultFilter, emptyLibrary, policies, prompt } from '../domain/model';
+import { categories, groupsIn, groupForDeck, categoryOf } from '../domain/categories';
+import { cardSides, evaluateExercise, exercises, exerciseFor, exerciseSettings, normaliseTranslation, type ExerciseId } from '../domain/exercises';
+import { nextQuestion, selectExerciseItems, selectItems, startSession, statistics } from '../domain/study';
 import { createBackup, parseBackup } from '../domain/backup';
 import { parseCsv } from '../domain/csv';
 import type { Device } from '../ports/device';
 import type { StudyStorage } from '../ports/storage';
+import { CategorySwitch } from './CategorySwitch';
 import { Filters } from './Filters';
 import { Library } from './Library';
 import { SessionView } from './SessionView';
@@ -45,6 +47,8 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
   const [screen, setScreen] = useState<Screen>('home');
   useEffect(() => { if (showAccount) setScreen('settings'); }, [showAccount]);
   const [activeId, setActiveId] = useState('');
+  const [category, setCategory] = useState<Category>('subjects');
+  const [direction, setDirection] = useState<Direction>('target-first');
   const [filter, setFilter] = useState<Filter>(defaultFilter);
   const [policy, setPolicy] = useState<Policy>('penalised');
   const [examCount, setExamCount] = useState(10);
@@ -72,7 +76,12 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
       if (cancelled) return;
       setLibrary(data); setReady(true);
       const resume = data.sessions.filter(s => s.status === 'active').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-      if (resume && !accountRequested.current) { setActiveId(resume.id); setScreen('session'); }
+      if (resume && !accountRequested.current) {
+        const firstItem = data.items.find(item => item.id === resume.queue[0]);
+        const group = firstItem && groupForDeck(data, firstItem.deckId);
+        setCategory(resume.filter.category ?? (group ? categoryOf(group) : 'subjects'));
+        setActiveId(resume.id); setScreen('session');
+      }
     }).catch(e => { if (!cancelled) { setError(`Local storage could not open: ${e instanceof Error ? e.message : 'Unknown error'}. Close other StudyCompass windows and reload. Your data has not been reset.`); } });
     void device.persistenceStatus().then(setPersistent).catch(() => {});
     return () => { cancelled = true; };
@@ -108,7 +117,7 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
     catch (e) { setError(e instanceof Error ? e.message : 'This action could not be saved. Please try again.'); try { await refresh(); } catch { /* Keep the visible snapshot; never clear storage on failure. */ } }
     finally { locking.current = false; setBusy(false); }
   }, [refresh]);
-  const saveTheme = (next: Theme) => void run(() => storage.preferences({ id: 'preferences', theme: next }));
+  const saveTheme = (next: Theme) => void run(() => storage.preferences({ ...library.settings[0], id: 'preferences', theme: next }));
   useEffect(() => {
     if (previousScreen.current === screen) return;
     previousScreen.current = screen;
@@ -116,7 +125,11 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
   }, [screen]);
   const session = library.sessions.find(s => s.id === activeId);
   useEffect(() => { void content.current?.scrollToTop(0); }, [screen, session?.questionStartedAt]);
-  const resume = library.sessions.filter(s => s.status === 'active').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  const resume = library.sessions.filter(s => {
+    if (s.status !== 'active') return false;
+    if (s.filter.category) return s.filter.category === category;
+    return category === 'subjects';
+  }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   const navigate = (next: Screen) => { setScreen(next); setNotice(''); setError(''); };
 
   const saveSession = async (next: Session, previous: Session, attempts: Attempt[] = []) => storage.commitSession(next, previous.revision, attempts);
@@ -124,12 +137,12 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
     if (!session) return;
     void run(() => saveSession({ ...session, ...patch, updatedAt: device.now(), revision: session.revision + 1 }, session));
   };
-  const makeAttempt = useCallback((s: Session, item: Item, selected: AnswerId[], recall: Attempt['recall'] = null): Attempt => {
+  const makeAttempt = useCallback((s: Session, item: Item, selected: AnswerId[], recall: Attempt['recall'] = null, typedAnswer?: string): Attempt => {
     const at = device.now();
-    const result = item.kind === 'mcq' ? evaluate(item, selected, s.policy) : { selected: [], score: recall === 'again' ? 0 : 1, perfect: recall !== 'again' };
+    const result = evaluateExercise(s, item, selected, recall, typedAnswer);
     return { id: device.id(), sessionId: s.id, itemId: item.id, at,
       responseMs: Math.max(0, Date.parse(at) - Date.parse(s.questionStartedAt)), selected: result.selected,
-      score: result.score, perfect: result.perfect, policy: s.policy, recall };
+      score: result.score, perfect: result.perfect, policy: s.policy, recall, ...(typedAnswer !== undefined && { typedAnswer }) };
   }, [device]);
 
   const finishExam = useCallback(async (s: Session) => {
@@ -154,17 +167,22 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
     }
   }, [now, screen, session, run, finishExam]);
 
-  const begin = (mode: Session['mode']) => void run(async () => {
-    const matching = selectItems(library, filter, mode === 'cards' ? 'card' : 'mcq');
-    const next = startSession(mode, matching, filter, policy, device.id(), device.now(), examCount, minutes);
+  const begin = (id: ExerciseId) => void run(async () => {
+    const matching = selectExerciseItems(library, filter, category, id);
+    const definition = exercises[id];
+    const scoring = definition.interaction === 'typed' ? 'all-or-nothing' : policy;
+    const next = startSession(definition.mode, matching, { ...filter, category }, scoring, device.id(), device.now(), examCount, minutes, exerciseSettings(id, direction));
     await storage.commitSession(next, null); setActiveId(next.id); setNotice(''); setScreen('session');
   });
-  const submit = () => {
+  const submit = (typedAnswer?: string) => {
     if (!session || session.answered) return;
+    const interaction = exerciseFor(session).interaction;
+    if (interaction === 'recall' || (interaction === 'typed' && (!typedAnswer || !normaliseTranslation(typedAnswer)))) return;
     void run(async () => {
       if (session.deadline && Date.parse(device.now()) >= Date.parse(session.deadline)) return finishExam(session);
-      const item = library.items.find(i => i.id === session.queue[session.index])!;
-      const attempt = makeAttempt(session, item, session.selected);
+      const item = library.items.find(i => i.id === session.queue[session.index]);
+      if (!item) throw new Error('Session study material is missing.');
+      const attempt = makeAttempt(session, item, session.selected, null, typedAnswer);
       const next = session.mode === 'exam' ? nextQuestion(session, library.items, device.now()) : { ...session, answered: true, updatedAt: device.now(), revision: session.revision + 1 };
       await saveSession(next, session, [attempt]);
     });
@@ -187,9 +205,18 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
     await storage.importItems(deckId, [...questions.rows, ...cards.rows], () => device.id(), device.now());
     setNotice('Example deck added. Try a question, or import your own material.');
   });
-  const stats = statistics(library.items, library.attempts);
-  const matchingQuestions = selectItems(library, filter, 'mcq');
-  const matchingCards = selectItems(library, filter, 'card');
+  const groups = groupsIn(library, category);
+  const categoryItems = selectItems(library, { ...defaultFilter, category });
+  const stats = statistics(categoryItems, library.attempts);
+  const matchingQuestions = selectExerciseItems(library, filter, category, 'quick');
+  const cardExercise = category === 'languages' ? 'translation-cards' : 'cards';
+  const matchingCards = selectExerciseItems(library, filter, category, cardExercise);
+  const isLanguage = exercises[cardExercise].settings.includes('direction');
+  const typedCount = selectExerciseItems(library, filter, category, 'typed-translation').length;
+  const switchCategory = (next: Category) => {
+    if (next === category) return;
+    setCategory(next); setFilter(defaultFilter); setNotice(''); setError('');
+  };
   const scope = [
     library.subjects.find(s => s.id === filter.subjectId)?.name,
     library.lectures.find(l => l.id === filter.lectureId)?.name,
@@ -229,13 +256,15 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
       {error && <div className="error-box global-message" role="alert"><strong>Couldn’t complete that action.</strong><p>{error}</p><button onClick={() => ready ? setError('') : window.location.reload()}>{ready ? 'Dismiss' : 'Reload'}</button></div>}
       {notice && <div className="notice global-message" role="status"><span>{notice}</span><button className="text-button" onClick={() => setNotice('')}>Dismiss</button></div>}
       {!ready ? <div className="empty"><h1>Opening your study space…</h1><p className="muted">Your library stays on this device.</p></div> : <>
+      {(screen === 'home' || screen === 'library' || screen === 'progress') &&
+        <CategorySwitch category={category} onChange={switchCategory} />}
       {screen === 'home' && <div className="page-stack">
         <div className="section-heading">
           <h1>Study</h1>
           <span className="date-label">{new Date(now).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' })}</span>
         </div>
         {resume && <button className="resume-banner" onClick={() => { setActiveId(resume.id); setNotice(''); setScreen('session'); }}>
-          <span><strong>Pick up where you left off</strong><small>{resume.mode === 'exam' ? 'Mock exam' : resume.mode === 'cards' ? 'Flashcards' : 'Quick Practice'} · saved session</small></span>
+          <span><strong>Pick up where you left off</strong><small>{exerciseFor(resume).label} · saved session</small></span>
           <span className="resume-action">Resume <IonIcon icon={arrowForwardOutline} /></span>
         </button>}
         <div className="dashboard-grid">
@@ -243,32 +272,56 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
             <section className="hero">
               <div className="hero-copy">
                 <span className="hero-icon" aria-hidden="true"><IonIcon icon={flashOutline} /></span>
-                <h2>Quick practice</h2>
-                <p>Review questions with instant feedback.</p>
-                {library.items.length ? <>
-                  <button className="hero-button" disabled={busy || !matchingQuestions.length} onClick={() => begin('quick')}>Start Quick Practice <IonIcon icon={arrowForwardOutline} /></button>
-                  <p className="hero-caption">{matchingQuestions.length ? `${matchingQuestions.length} ${matchingQuestions.length === 1 ? 'question' : 'questions'} ready · no time limit` : 'No questions match your selection.'}</p>
-                </> : <div className="button-row hero-actions">
-                  <button className="hero-button" disabled={busy} onClick={loadExample}>Try the example deck <IonIcon icon={arrowForwardOutline} /></button>
-                  <button className="hero-secondary" onClick={() => navigate('library')}>Open library</button>
-                </div>}
+                {isLanguage ? <>
+                  <h2>Vocabulary practice</h2>
+                  {categoryItems.some(item => item.kind === 'card') ? <>
+                    <label className="hero-direction">Translation direction
+                      <select value={direction} onChange={event => setDirection(event.target.value as Direction)}>
+                        <option value="target-first">Target → Reference</option>
+                        <option value="reference-first">Reference → Target</option>
+                      </select>
+                    </label>
+                    <div className="button-row hero-actions">
+                      <button className="hero-button" disabled={busy || !matchingCards.length} onClick={() => begin(cardExercise)}>{exercises[cardExercise].label}</button>
+                      <button className="hero-secondary" disabled={busy || !typedCount} onClick={() => begin('typed-translation')}>{exercises['typed-translation'].label}</button>
+                    </div>
+                    <p className="hero-caption">{matchingCards.length ? `${matchingCards.length} ${matchingCards.length === 1 ? 'card' : 'cards'} ready` : 'No cards match your selection.'}</p>
+                  </> : <>
+                    <p>Add flashcards to practise translations.</p>
+                    <button className="hero-button" onClick={() => navigate('library')}>Open library</button>
+                  </>}
+                </> : <>
+                  <h2>Quick practice</h2>
+                  <p>Review questions with instant feedback.</p>
+                  {categoryItems.length ? <>
+                    <button className="hero-button" disabled={busy || !matchingQuestions.length} onClick={() => begin('quick')}>Start Quick Practice <IonIcon icon={arrowForwardOutline} /></button>
+                    <p className="hero-caption">{matchingQuestions.length ? `${matchingQuestions.length} ${matchingQuestions.length === 1 ? 'question' : 'questions'} ready · no time limit` : 'No questions match your selection.'}</p>
+                  </> : <div className="button-row hero-actions">
+                    <button className="hero-button" disabled={busy} onClick={loadExample}>Try the example deck <IonIcon icon={arrowForwardOutline} /></button>
+                    <button className="hero-secondary" onClick={() => navigate('library')}>Open library</button>
+                  </div>}
+                </>}
               </div>
               <div className="compass-art" aria-hidden="true"><div className="compass-ring"><div className="needle" /></div></div>
             </section>
             <details className="panel practice-options"><summary ref={practiceSummary}><IonIcon icon={optionsOutline} /><span className="grow">Choose what to practise<span className="meta filter-scope">{scope || 'All material'}</span></span><IonIcon className="disclosure-arrow" icon={chevronForwardOutline} /></summary>
               <div className="practice-options-body">
-                <Filters library={library} value={filter} onChange={setFilter} />
+                <Filters library={library} category={category} value={filter} onChange={setFilter} />
                 <label>Practice scoring<select value={policy} onChange={e => setPolicy(e.target.value as Policy)}>{Object.entries(policies).map(([id, p]) => <option key={id} value={id}>{p.name}</option>)}</select></label>
                 <p className="meta">{policies[policy].description}</p>
                 {scope && <button className="text-button" onClick={() => { setFilter(defaultFilter); practiceSummary.current?.focus({ preventScroll: true }); }}>Clear filters</button>}
               </div>
             </details>
             <div className="study-modes">
-              <button className="mode-card" disabled={busy || !matchingCards.length} onClick={() => begin('cards')}>
-                <span className="mode-icon" aria-hidden="true"><IonIcon icon={layersOutline} /></span>
-                <span className="grow"><strong>Flashcards</strong><small>{matchingCards.length} {matchingCards.length === 1 ? 'card' : 'cards'} ready</small></span>
+              {isLanguage ? <button className="mode-card" disabled={busy || !matchingQuestions.length} onClick={() => begin('quick')}>
+                <span className="mode-icon" aria-hidden="true"><IonIcon icon={flashOutline} /></span>
+                <span className="grow"><strong>Start Quick Practice</strong><small>{matchingQuestions.length} {matchingQuestions.length === 1 ? 'question' : 'questions'} ready</small></span>
                 <IonIcon className="mode-arrow" icon={chevronForwardOutline} />
-              </button>
+              </button> : <button className="mode-card" disabled={busy || !matchingCards.length} onClick={() => begin(cardExercise)}>
+                <span className="mode-icon" aria-hidden="true"><IonIcon icon={layersOutline} /></span>
+                <span className="grow"><strong>{exercises[cardExercise].label}</strong><small>{matchingCards.length} {matchingCards.length === 1 ? 'card' : 'cards'} ready</small></span>
+                <IonIcon className="mode-arrow" icon={chevronForwardOutline} />
+              </button>}
               <button className="mode-card" onClick={() => navigate('exam')}>
                 <span className="mode-icon" aria-hidden="true"><IonIcon icon={documentTextOutline} /></span>
                 <span className="grow"><strong>Mock exam</strong><small>Set up a practice exam</small></span>
@@ -286,22 +339,28 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
             <button className="text-button" onClick={() => navigate('progress')}>View progress <IonIcon icon={arrowForwardOutline} /></button>
           </section>
         </div>
-        {!!library.subjects.length && <section><div className="section-heading compact"><h2>Your subjects</h2><button className="text-button" onClick={() => navigate('library')}>Open library <IonIcon icon={arrowForwardOutline} /></button></div><div className="subject-grid">{library.subjects.map(s => { const decks = library.decks.filter(d => d.subjectId === s.id); const items = library.items.filter(q => decks.some(d => d.id === q.deckId)); const summary = statistics(items, library.attempts); return <button key={s.id} className="subject-card" aria-pressed={filter.subjectId === s.id} onClick={() => { setFilter(filter.subjectId === s.id ? defaultFilter : { ...defaultFilter, subjectId: s.id }); void content.current?.scrollToTop(0); practiceSummary.current?.focus({ preventScroll: true }); }}><span className="subject-initial" aria-hidden="true">{s.name.charAt(0).toUpperCase()}</span><strong>{s.name}</strong><span className="meta">{decks.length} {decks.length === 1 ? 'deck' : 'decks'} · {items.length} items</span><progress aria-label={`${s.name} reviewed`} max={Math.max(1, summary.total)} value={summary.reviewed} /><span className="meta">{summary.reviewed} of {summary.total} reviewed</span></button>; })}</div></section>}
+        {!!groups.length && <section><div className="section-heading compact"><h2>Your {categories[category].label.toLowerCase()}</h2><button className="text-button" onClick={() => navigate('library')}>Open library <IonIcon icon={arrowForwardOutline} /></button></div><div className="subject-grid">{groups.map(s => { const decks = library.decks.filter(d => d.subjectId === s.id); const items = library.items.filter(q => decks.some(d => d.id === q.deckId)); const summary = statistics(items, library.attempts); return <button key={s.id} className="subject-card" aria-pressed={filter.subjectId === s.id} onClick={() => { setFilter(filter.subjectId === s.id ? defaultFilter : { ...defaultFilter, subjectId: s.id }); void content.current?.scrollToTop(0); practiceSummary.current?.focus({ preventScroll: true }); }}><span className="subject-initial" aria-hidden="true">{s.name.charAt(0).toUpperCase()}</span><strong>{s.name}</strong><span className="meta">{decks.length} {decks.length === 1 ? 'learning set' : 'learning sets'} · {items.length} items</span><progress aria-label={`${s.name} reviewed`} max={Math.max(1, summary.total)} value={summary.reviewed} /><span className="meta">{summary.reviewed} of {summary.total} reviewed</span></button>; })}</div></section>}
       </div>}
-      {screen === 'library' && <Library library={library} storage={storage} device={device} run={run} busy={busy} notify={setNotice} />}
-      {screen === 'exam' && <div className="page-stack narrow"><button className="text-button align-start" onClick={() => navigate('home')}>Back to Study</button><div><h1>Mock exam</h1><p className="muted">Choose your material, question count, and time limit. Feedback appears at the end.</p></div><form className="panel page-stack" onSubmit={e => { e.preventDefault(); begin('exam'); }}><Filters library={library} value={filter} onChange={setFilter} /><div className="two-columns"><label>Question count<input type="number" required min={1} max={1000} value={examCount} onChange={e => setExamCount(Number(e.target.value))} /></label><label>Time limit (minutes)<input type="number" required min={0} max={180} value={minutes} onChange={e => setMinutes(Number(e.target.value))} /><span className="meta">0 means no time limit</span></label></div><label>Scoring policy<select value={policy} onChange={e => setPolicy(e.target.value as Policy)}>{Object.entries(policies).map(([id, p]) => <option key={id} value={id}>{p.name}</option>)}</select></label><p className="notice">{policies[policy].description}</p><p className="muted">{matchingQuestions.length} questions available. This exam will contain {Math.min(examCount, matchingQuestions.length)} unique questions. Unanswered questions receive zero credit. The timer continues when the app is closed.</p><button className="primary" disabled={busy || !matchingQuestions.length}>Start mock exam</button></form></div>}
+      {screen === 'library' && <Library key={category} library={library} category={category} storage={storage} device={device} run={run} busy={busy} notify={setNotice} />}
+      {screen === 'exam' && <div className="page-stack narrow"><button className="text-button align-start" onClick={() => navigate('home')}>Back to Study</button><div><h1>Mock exam</h1><p className="muted">Choose your material, question count, and time limit. Feedback appears at the end.</p></div><form className="panel page-stack" onSubmit={e => { e.preventDefault(); begin('exam'); }}><Filters library={library} category={category} value={filter} onChange={setFilter} /><div className="two-columns"><label>Question count<input type="number" required min={1} max={1000} value={examCount} onChange={e => setExamCount(Number(e.target.value))} /></label><label>Time limit (minutes)<input type="number" required min={0} max={180} value={minutes} onChange={e => setMinutes(Number(e.target.value))} /><span className="meta">0 means no time limit</span></label></div><label>Scoring policy<select value={policy} onChange={e => setPolicy(e.target.value as Policy)}>{Object.entries(policies).map(([id, p]) => <option key={id} value={id}>{p.name}</option>)}</select></label><p className="notice">{policies[policy].description}</p><p className="muted">{matchingQuestions.length} questions available. This exam will contain {Math.min(examCount, matchingQuestions.length)} unique questions. Unanswered questions receive zero credit. The timer continues when the app is closed.</p><button className="primary" disabled={busy || !matchingQuestions.length}>Start mock exam</button></form></div>}
       {screen === 'session' && session && <SessionView session={session} library={library} now={now} busy={busy} onExit={() => navigate('home')} onSelect={id => {
         if (session.deadline && Date.parse(device.now()) >= Date.parse(session.deadline)) { void run(() => finishExam(session)); return; }
         const item = library.items.find(i => i.id === session.queue[session.index]);
         if (item?.kind === 'mcq') amend({ selected: item.correct.length > 1 ? (session.selected.includes(id) ? session.selected.filter(a => a !== id) : [...session.selected, id]) : [id] });
       }} onReveal={() => amend({ revealed: true })} onSubmit={submit} onNext={() => void run(() => saveSession(nextQuestion(session, library.items, device.now()), session))} onRate={rate} onBookmark={bookmark} onFinish={() => void run(() => finishExam(session))} />}
-      {screen === 'progress' && <Progress library={library} filter={filter} setFilter={setFilter} now={now} onResume={s => { setActiveId(s.id); setNotice(''); setScreen('session'); }} />}
+      {screen === 'progress' && <Progress library={library} category={category} filter={filter} setFilter={setFilter} now={now} onResume={s => { setActiveId(s.id); setNotice(''); setScreen('session'); }} />}
       {screen === 'settings' && <div className="page-stack narrow"><div><h1>Settings</h1><p className="muted">Manage your appearance, account, and backups.</p></div>
         <section className="panel appearance-panel"><div><h2>Appearance</h2><p className="muted">Use your device setting or choose a mode.</p></div><label>Colour mode<select value={theme} disabled={busy} onChange={e => saveTheme(e.target.value as Theme)}><option value="system">Match device</option><option value="light">Day</option><option value="dark">Night</option></select></label></section>
+        <section className="panel page-stack"><h2>Pronunciation</h2><label className="inline-check">
+          <input type="checkbox" checked={library.settings[0]?.autoPronounce ?? false} disabled={busy} onChange={event => {
+            const autoPronounce = event.target.checked;
+            void run(() => storage.preferences({ id: 'preferences', theme, autoPronounce }));
+          }} /> Automatically pronounce translation prompts
+        </label></section>
         {account}
-        <section className="panel page-stack"><div><h2>Keep a copy of your progress</h2><p className="muted">A JSON backup includes every subject, deck, attempt, bookmark and saved session. Save copies regularly and before moving devices or clearing browser data.</p></div><button className="primary" disabled={busy} onClick={() => void run(async () => { await device.download(`studycompass-backup-${device.now().slice(0, 10)}.json`, createBackup(await storage.load(), device.now()), 'application/json'); setNotice('Backup download started. Keep the file somewhere safe.'); })}>Download full backup</button>
+        <section className="panel page-stack"><div><h2>Keep a copy of your progress</h2><p className="muted">A JSON backup includes your languages, subjects, learning sets, and study history. Save copies regularly and before moving devices or clearing browser data.</p></div><button className="primary" disabled={busy} onClick={() => void run(async () => { await device.download(`studycompass-backup-${device.now().slice(0, 10)}.json`, createBackup(await storage.load(), device.now()), 'application/json'); setNotice('Backup download started. Keep the file somewhere safe.'); })}>Download full backup</button>
           <label className="file-label">Choose backup to restore<input type="file" accept=".json,application/json" disabled={busy} onChange={e => { const file = e.target.files?.[0]; e.currentTarget.value = ''; if (file) void run(async () => { setBackup(null); const source = parseBackup(await device.readText(file)); if (restoreAccount) restoreAccount(source); else setBackup(source); }); }} /></label>
-          {backup && <div className="notice"><h3>Backup ready to merge</h3><p>{backup.subjects.length} subjects · {backup.decks.length} decks · {backup.items.length} items · {backup.attempts.length} attempts</p><p>Missing records are added. Existing local records and progress take priority. Conflicting item or attempt IDs stop the merge safely.</p><div className="button-row"><button className="primary" disabled={busy} onClick={() => void run(async () => { await storage.restore(backup); setBackup(null); setNotice('Backup merged. Your existing local progress was preserved.'); })}>Merge backup</button><button onClick={() => setBackup(null)}>Cancel</button></div></div>}
+          {backup && <div className="notice"><h3>Backup ready to merge</h3><p>{backup.subjects.length} languages and subjects · {backup.decks.length} learning sets · {backup.items.length} items · {backup.attempts.length} attempts</p><p>Missing records are added. Existing local records and progress take priority. Conflicting item or attempt IDs stop the merge safely.</p><div className="button-row"><button className="primary" disabled={busy} onClick={() => void run(async () => { await storage.restore(backup); setBackup(null); setNotice('Backup merged. Your existing local progress was preserved.'); })}>Merge backup</button><button onClick={() => setBackup(null)}>Cancel</button></div></div>}
         </section>
         <section className="panel page-stack"><div><h2>Offline & local storage</h2><p className="muted">Guest material stays on this device. When signed in, account material synchronises with your private cloud account. Private browsing, clearing website data, device loss and storage eviction can remove local copies. Keep independent backups. On a shared device, sign out when finished; browser storage is not encrypted.</p><p>{persistent ? 'Persistent storage is enabled on this browser.' : 'Persistent storage is not confirmed on this browser.'}</p></div><button disabled={busy} onClick={() => void run(async () => { const granted = await device.requestPersistence(); setPersistent(granted); setNotice(granted ? 'Persistent storage granted.' : 'This browser has not granted persistent storage. Keep regular backups.'); })}>Request persistent storage</button></section>
         <section className="panel"><h2>Install on iPhone</h2><p className="muted">Open the deployed HTTPS address in Safari. Tap Share, then Add to Home Screen. Open StudyCompass from its icon, wait for “ready for offline use”, then import your decks. Keep the same address when returning to your library.</p></section>
@@ -313,17 +372,17 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
 
 function Stat({ value, label }: { value: string; label: string }) { return <div className="stat"><strong>{value}</strong><span>{label}</span></div>; }
 
-function Progress({ library, filter, setFilter, now, onResume }: { library: LibraryData; filter: Filter; setFilter: (f: Filter) => void; now: number; onResume: (s: Session) => void }) {
-  const items = selectItems(library, { ...filter, target: 'all' });
+function Progress({ library, category, filter, setFilter, now, onResume }: { library: LibraryData; category: Category; filter: Filter; setFilter: (f: Filter) => void; now: number; onResume: (s: Session) => void }) {
+  const items = selectItems(library, { ...filter, category, target: 'all' });
   const stats = statistics(items, library.attempts);
   const ids = new Set(items.map(i => i.id));
   const attempts = library.attempts.filter(a => ids.has(a.itemId));
   const days = Array.from({ length: 7 }, (_, i) => { const date = new Date(now); date.setDate(date.getDate() - (6 - i)); const count = attempts.filter(a => new Date(a.at).toDateString() === date.toDateString()).length; return { day: date.toLocaleDateString(undefined, { weekday: 'short' }), count }; });
   const max = Math.max(1, ...days.map(d => d.count));
-  return <div className="page-stack"><div><h1>Progress</h1><p className="muted">Review your activity, recall scores, and saved sessions.</p></div><div className="panel"><Filters library={library} value={filter} onChange={setFilter} targets={false} /></div><div className="stat-grid"><Stat value={String(stats.attempts)} label="Total reviews" /><Stat value={percent(stats.accuracy)} label="Exact recall" /><Stat value={percent(stats.average)} label="Average credit" /></div><section className="panel"><h2>The past seven days</h2><div className="activity-chart" role="list" aria-label="Daily review counts">{days.map((d, i) => <div role="listitem" aria-label={`${d.day}: ${d.count} reviews`} key={i}><strong>{d.count}</strong><div className="bar-track"><span className={d.count ? undefined : 'zero'} style={{ height: `${d.count / max * 100}%` }} /></div><span>{d.day}</span></div>)}</div></section>
-    <section><h2>By subject</h2>{!library.subjects.length && <p className="muted">Your subjects will appear here after you add them to the library.</p>}<div className="subject-grid">{library.subjects.filter(s => !filter.subjectId || s.id === filter.subjectId).map(s => { const deckIds = new Set(library.decks.filter(d => d.subjectId === s.id).map(d => d.id)); const subjectStats = statistics(items.filter(i => deckIds.has(i.deckId)), attempts); return <div className="panel" key={s.id}><h3>{s.name}</h3><p>{subjectStats.reviewed} / {subjectStats.total} reviewed · {percent(subjectStats.accuracy)} exact</p><p className="meta">{subjectStats.incorrect} need another look</p></div>; })}</div></section>
-    <section className="panel"><h2>By deck</h2>{library.decks.filter(d => items.some(i => i.deckId === d.id)).map(d => { const s = statistics(items.filter(i => i.deckId === d.id), attempts); return <div className="history-row" key={d.id}><strong>{d.name}</strong><span>{s.reviewed} / {s.total} reviewed · {percent(s.average)} average credit</span></div>; })}{!items.length && <p className="muted">Import some material to begin tracking progress.</p>}</section>
-    <section className="panel"><h2>Saved sessions & results</h2>{library.sessions.filter(s => s.queue.some(id => ids.has(id))).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(s => <div className="history-row" key={s.id}><div><strong>{s.mode === 'exam' ? 'Mock exam' : s.mode === 'cards' ? 'Flashcards' : 'Quick Practice'}</strong><p className="meta">{new Date(s.startedAt).toLocaleString()} · {s.status === 'active' ? 'In progress' : 'Complete'}</p></div><button onClick={() => onResume(s)}>{s.status === 'active' ? 'Resume' : 'Results'}</button></div>)}</section>
-    <section className="panel"><h2>Recent review history</h2>{!attempts.length && <p className="muted">Your first review will appear here.</p>}{[...attempts].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30).map(a => { const item = library.items.find(i => i.id === a.itemId)!; return <details className="item-detail" key={a.id}><summary><span>{prompt(item)}</span> <span className="meta">{Math.round(a.score * 100)}% credit</span></summary><p>{a.perfect ? 'Exact recall' : 'Needs another look'}{a.recall ? ` · ${a.recall}` : ` · selected: ${a.selected.join(', ') || 'none'}`}</p><p className="meta">{new Date(a.at).toLocaleString()} · {(a.responseMs / 1000).toFixed(1)} seconds · {policies[a.policy].name}</p></details>; })}</section>
+  return <div className="page-stack"><div><h1>Progress</h1><p className="muted">Review your activity, recall scores, and saved sessions.</p></div><div className="panel"><Filters library={library} category={category} value={filter} onChange={setFilter} targets={false} /></div><div className="stat-grid"><Stat value={String(stats.attempts)} label="Total reviews" /><Stat value={percent(stats.accuracy)} label="Exact recall" /><Stat value={percent(stats.average)} label="Average credit" /></div><section className="panel"><h2>The past seven days</h2><div className="activity-chart" role="list" aria-label="Daily review counts">{days.map((d, i) => <div role="listitem" aria-label={`${d.day}: ${d.count} reviews`} key={i}><strong>{d.count}</strong><div className="bar-track"><span className={d.count ? undefined : 'zero'} style={{ height: `${d.count / max * 100}%` }} /></div><span>{d.day}</span></div>)}</div></section>
+    <section><h2>By {categories[category].group}</h2>{!groupsIn(library, category).length && <p className="muted">Add material in the library to track progress here.</p>}<div className="subject-grid">{groupsIn(library, category).filter(s => !filter.subjectId || s.id === filter.subjectId).map(s => { const deckIds = new Set(library.decks.filter(d => d.subjectId === s.id).map(d => d.id)); const subjectStats = statistics(items.filter(i => deckIds.has(i.deckId)), attempts); return <div className="panel" key={s.id}><h3>{s.name}</h3><p>{subjectStats.reviewed} / {subjectStats.total} reviewed · {percent(subjectStats.accuracy)} exact</p><p className="meta">{subjectStats.incorrect} need another look</p></div>; })}</div></section>
+    <section className="panel"><h2>By learning set</h2>{library.decks.filter(d => items.some(i => i.deckId === d.id)).map(d => { const s = statistics(items.filter(i => i.deckId === d.id), attempts); return <div className="history-row" key={d.id}><strong>{d.name}</strong><span>{s.reviewed} / {s.total} reviewed · {percent(s.average)} average credit</span></div>; })}{!items.length && <p className="muted">Import some material to begin tracking progress.</p>}</section>
+    <section className="panel"><h2>Saved sessions & results</h2>{library.sessions.filter(s => s.queue.some(id => ids.has(id))).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(s => <div className="history-row" key={s.id}><div><strong>{exerciseFor(s).label}</strong><p className="meta">{new Date(s.startedAt).toLocaleString()} · {s.status === 'active' ? 'In progress' : 'Complete'}</p></div><button onClick={() => onResume(s)}>{s.status === 'active' ? 'Resume' : 'Results'}</button></div>)}</section>
+    <section className="panel"><h2>Recent review history</h2>{!attempts.length && <p className="muted">Your first review will appear here.</p>}{[...attempts].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30).map(a => { const item = library.items.find(i => i.id === a.itemId)!; return <details className="item-detail" key={a.id}><summary><span>{item.kind === 'card' ? cardSides(item, library.sessions.find(s => s.id === a.sessionId)?.exercise).prompt : prompt(item)}</span> <span className="meta">{Math.round(a.score * 100)}% credit</span></summary><p>{a.perfect ? 'Exact recall' : 'Needs another look'}{a.typedAnswer !== undefined ? ` · ${a.typedAnswer}` : a.recall ? ` · ${a.recall}` : ` · selected: ${a.selected.join(', ') || 'none'}`}</p><p className="meta">{new Date(a.at).toLocaleString()} · {(a.responseMs / 1000).toFixed(1)} seconds · {policies[a.policy].name}</p></details>; })}</section>
   </div>;
 }
