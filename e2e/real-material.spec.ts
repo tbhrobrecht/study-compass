@@ -23,10 +23,10 @@ if (csvPath) {
       await page.getByRole('button', { name: 'New subject', exact: true }).click();
       await page.getByLabel('Name', { exact: true }).fill(subject);
       await page.getByRole('button', { name: 'Save subject' }).click();
-      await page.getByRole('button', { name: 'New deck', exact: true }).click();
+      await page.getByRole('button', { name: 'New learning set', exact: true }).click();
       await page.getByLabel('Name', { exact: true }).fill(`${subject} questions`);
-      await page.getByRole('button', { name: 'Save deck' }).click();
-      await page.getByLabel('Destination deck').selectOption({ label: `${subject} / ${subject} questions` });
+      await page.getByRole('button', { name: 'Save learning set' }).click();
+      await page.getByLabel('Destination learning set').selectOption({ label: `${subject} / ${subject} questions` });
       await page.getByLabel('Choose CSV file').setInputFiles(csvPath);
       await expect(page.getByText(`${parsed.total} rows · ${parsed.rows.length} new · ${parsed.duplicates} duplicates skipped`)).toBeVisible();
       await page.getByRole('button', { name: `Import ${parsed.rows.length} new items` }).click();
@@ -52,7 +52,7 @@ if (csvPath) {
         }
       }
       await page.getByRole('button', { name: 'Check answer' }).click();
-      await expect(page.getByRole('heading', { name: 'That’s right.' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Correct', exact: true })).toBeVisible();
       if (question.explanation) await expect(page.locator('.feedback')).toContainText(question.explanation);
       await page.evaluate(async () => { await navigator.serviceWorker.ready; });
       await page.waitForFunction(() => !!navigator.serviceWorker.controller);
@@ -62,7 +62,7 @@ if (csvPath) {
       await expect(page.locator('.question-text')).toHaveText(questionText);
       await expect(page.getByRole('button', { name: 'Next question' })).toBeVisible();
       await nav('Library');
-      await page.getByLabel('Destination deck').selectOption({ label: `${subject} / ${subject} questions` });
+      await page.getByLabel('Destination learning set').selectOption({ label: `${subject} / ${subject} questions` });
       await page.getByLabel('Choose CSV file').setInputFiles(csvPath);
       await expect(page.getByText(`${parsed.total} rows · 0 new · ${parsed.total} duplicates skipped`)).toBeVisible();
       await nav('Progress');

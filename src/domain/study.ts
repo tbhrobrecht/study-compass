@@ -1,5 +1,7 @@
-import { type Attempt, type Filter, type Item, type Library, type Session } from './model';
+import { type Attempt, type Exercise, type Category, type Filter, type Item, type Library, type Session } from './model';
 import { optionOrder, shuffled } from './assessment';
+import { groupsIn } from './categories';
+import { exercises, exerciseFor, type ExerciseId } from './exercises';
 
 export function latestAttempts(attempts: readonly Attempt[]): Map<string, Attempt> {
   const latest = new Map<string, Attempt>();
@@ -7,17 +9,27 @@ export function latestAttempts(attempts: readonly Attempt[]): Map<string, Attemp
   return latest;
 }
 export function selectItems(library: Library, filter: Filter, kind?: Item['kind']): Item[] {
-  const decks = new Set(library.decks.filter(d => (!filter.subjectId || d.subjectId === filter.subjectId) && (!filter.lectureId || d.lectureId === filter.lectureId) && (!filter.deckId || d.id === filter.deckId)).map(d => d.id));
+  const groups = filter.category ? new Set(groupsIn(library, filter.category).map(group => group.id)) : undefined;
+  const decks = new Set(library.decks.filter(d => (!groups || groups.has(d.subjectId)) && (!filter.subjectId || d.subjectId === filter.subjectId) && (!filter.lectureId || d.lectureId === filter.lectureId) && (!filter.deckId || d.id === filter.deckId)).map(d => d.id));
   const latest = latestAttempts(library.attempts);
   const bookmarked = new Set(library.bookmarks.map(b => b.id));
   return library.items.filter(i => decks.has(i.deckId) && (!kind || i.kind === kind) &&
     (filter.target !== 'incorrect' || (latest.has(i.id) && !latest.get(i.id)!.perfect)) &&
     (filter.target !== 'bookmarked' || bookmarked.has(i.id)));
 }
-export function startSession(mode: Session['mode'], items: Item[], filter: Filter, policy: Session['policy'], id: string, now: string, count = items.length, minutes = 0): Session {
+export function selectExerciseItems(library: Library, filter: Filter, category: Category, exercise: ExerciseId): Item[] {
+  const definition = exercises[exercise];
+  if (!definition.categories.includes(category)) return [];
+  return selectItems(library, { ...filter, category }, definition.itemKind);
+}
+
+export function startSession(mode: Session['mode'], items: Item[], filter: Filter, policy: Session['policy'], id: string, now: string, count = items.length, minutes = 0, exercise?: Exercise): Session {
   if (!items.length) throw new Error('No matching study material. Import a deck or change your filters.');
+  const definition = exerciseFor({ mode, exercise });
+  if (mode !== definition.mode || items.some(item => item.kind !== definition.itemKind)
+    || (exercise && (!filter.category || !definition.categories.includes(filter.category)))) throw new Error('Study material does not match this exercise.');
   const queue = shuffled(items).slice(0, mode === 'exam' ? Math.max(1, Math.min(count, items.length)) : items.length);
-  return { id, mode, status: 'active', queue: queue.map(i => i.id), index: 0, selected: [],
+  return { id, mode, ...(exercise && { exercise }), status: 'active', queue: queue.map(i => i.id), index: 0, selected: [],
     optionOrder: queue[0].kind === 'mcq' ? optionOrder(queue[0]) : [], revealed: false, answered: false,
     policy, filter: { ...filter }, startedAt: now, questionStartedAt: now, updatedAt: now,
     deadline: mode === 'exam' && minutes > 0 ? new Date(Date.parse(now) + minutes * 60_000).toISOString() : null, revision: 0 };

@@ -1,8 +1,9 @@
 import Dexie, { type Table } from 'dexie';
-import { type Subject, type Lecture, type Deck, type Item, type Attempt, type Session, type Bookmark, type Settings, type Library, type Draft, contentKey, ItemSchema, AttemptSchema, validateQuestion } from '../domain/model';
-import { validateLibrary } from '../domain/backup';
+import { categoryOf } from '../domain/categories';
+import { type Subject, type Lecture, type Deck, type Item, type Attempt, type Session, type Bookmark, type Settings, type Library, type Draft, contentKey, AttemptSchema, ItemSchema, SessionSchema, SubjectSchema, validateQuestion } from '../domain/model';
+import { checkGroupCategories, validateAttempt, validateLibrary } from '../domain/backup';
 import type { StudyStorage } from '../ports/storage';
-import { initialSyncState, keyOf, normaliseRecord, type Entity, type Operation, type SyncVersion, type SyncConflict, type SyncState, type SyncInbox, type SyncFlag } from '../domain/sync';
+import { equal, initialSyncState, keyOf, normaliseRecord, type Entity, type Operation, type SyncVersion, type SyncConflict, type SyncState, type SyncInbox, type SyncFlag } from '../domain/sync';
 
 export class StudyDatabase extends Dexie {
   subjects!: Table<Subject>; lectures!: Table<Lecture>; decks!: Table<Deck>;
@@ -19,6 +20,9 @@ export class StudyDatabase extends Dexie {
       await tx.table('sessions').toCollection().modify(s => { s.revision ??= 0; s.updatedAt ??= s.startedAt; });
     });
     this.version(3).stores({ syncOutbox: 'key,entity,changedAt', syncVersions: 'key', syncConflicts: 'key,entity', syncState: 'id', syncInbox: 'key', syncFlags: 'id' });
+    // Version 4 adds optional record fields. Missing fields have legacy
+    // semantics, so opening databases never rewrites records or sync versions.
+    this.version(4).stores({});
     this.on('versionchange', () => this.close());
   }
 }
@@ -61,34 +65,45 @@ export class DexieStorage implements StudyStorage {
     this.assertActive(); return result;
   }
   async saveSubject(subject: Subject) {
-    if (!subject.name.trim()) throw new Error('A subject needs a name.');
+    const value = SubjectSchema.parse({ ...subject, name: subject.name.trim() });
     await this.write(async () => {
-      await this.db.subjects.put({ ...subject, name: subject.name.trim() });
+      const original = await this.db.subjects.get(subject.id);
+      if (original && categoryOf(original) !== categoryOf(value)) throw new Error('An existing language or subject cannot change category.');
+      await this.db.subjects.put(value);
       await this.queue('subjects', [subject.id]);
     });
   }
   async saveLecture(lecture: Lecture) {
-    if (!lecture.name.trim()) throw new Error('A lecture needs a name.');
+    if (!lecture.name.trim()) throw new Error('A topic needs a name.');
     await this.write(async () => {
-      if (!await this.db.subjects.get(lecture.subjectId)) throw new Error('Choose an existing subject.');
+      if (!await this.db.subjects.get(lecture.subjectId)) throw new Error('Choose an existing language or subject.');
       const original = await this.db.lectures.get(lecture.id);
-      if (original && original.subjectId !== lecture.subjectId && await this.db.decks.where('lectureId').equals(lecture.id).count()) throw new Error('Move decks out of this lecture before changing its subject.');
+      if (original && original.subjectId !== lecture.subjectId) {
+        const previous = await this.db.subjects.get(original.subjectId);
+        const next = await this.db.subjects.get(lecture.subjectId);
+        if (previous && next && categoryOf(previous) !== categoryOf(next)) throw new Error('Move topics within the same category.');
+        if (await this.db.decks.where('lectureId').equals(lecture.id).count()) throw new Error('Move learning sets out of this topic before changing its group.');
+      }
       await this.db.lectures.put({ ...lecture, name: lecture.name.trim() });
       await this.queue('lectures', [lecture.id]);
     });
   }
   async saveDeck(deck: Deck) {
-    if (!deck.name.trim()) throw new Error('A deck needs a name.');
+    if (!deck.name.trim()) throw new Error('A learning set needs a name.');
     await this.write(async () => {
-      if (!await this.db.subjects.get(deck.subjectId)) throw new Error('Choose an existing subject.');
-      if (deck.lectureId && (await this.db.lectures.get(deck.lectureId))?.subjectId !== deck.subjectId) throw new Error('Choose a lecture in this subject.');
+      const group = await this.db.subjects.get(deck.subjectId);
+      if (!group) throw new Error('Choose an existing language or subject.');
+      const original = await this.db.decks.get(deck.id);
+      const previous = original && await this.db.subjects.get(original.subjectId);
+      if (previous && categoryOf(previous) !== categoryOf(group)) throw new Error('Move learning sets within the same category.');
+      if (deck.lectureId && (await this.db.lectures.get(deck.lectureId))?.subjectId !== deck.subjectId) throw new Error('Choose a topic in this language or subject.');
       await this.db.decks.put({ ...deck, name: deck.name.trim() });
       await this.queue('decks', [deck.id]);
     });
   }
   async importItems(deckId: string, rows: Draft[], makeId: () => string, now: string): Promise<number> {
     return this.write(async () => {
-      if (!await this.db.decks.get(deckId)) throw new Error('Choose an existing deck.');
+      if (!await this.db.decks.get(deckId)) throw new Error('Choose an existing learning set.');
       const existing = await this.db.items.where('deckId').equals(deckId).toArray();
       const seen = new Set(existing.map(contentKey));
       const additions: Item[] = [];
@@ -106,14 +121,23 @@ export class DexieStorage implements StudyStorage {
     });
   }
   async commitSession(session: Session, expectedRevision: number | null, attempts: Attempt[] = []) {
+    session = SessionSchema.parse(session);
+    const validatedAttempts = attempts.map(attempt => AttemptSchema.parse(attempt));
     await this.write(async () => {
       const current = await this.db.sessions.get(session.id);
       if ((expectedRevision === null && current) || (expectedRevision !== null && current?.revision !== expectedRevision)) throw new Error('This session changed in another window. Reopen it to continue safely.');
+      if (current && !equal(current.exercise, session.exercise)) throw new Error('A saved session cannot change exercise or direction.');
       if (session.queue.some(id => !id)) throw new Error('Invalid session.');
       const present = await this.db.items.bulkGet(session.queue);
       if (present.some(i => !i)) throw new Error('Session study material is missing.');
+      const byId = new Map(present.map(item => [item?.id, item]));
+      for (const attempt of validatedAttempts) {
+        const item = byId.get(attempt.itemId);
+        if (!item) throw new Error('Attempt study material is missing.');
+        validateAttempt(attempt, session, item);
+      }
       // Unique attempt IDs and the revision check prevent double awarding on retries.
-      if (attempts.length) await this.db.attempts.bulkAdd(attempts);
+      if (validatedAttempts.length) await this.db.attempts.bulkAdd(validatedAttempts);
       await this.db.sessions.put(session);
       await this.queue('sessions', [session.id]);
       await this.queue('attempts', attempts.map(a => a.id));
@@ -131,6 +155,7 @@ export class DexieStorage implements StudyStorage {
     validateLibrary(incoming);
     await this.write(async () => {
       const local = await this.load();
+      checkGroupCategories(local, incoming);
       // Backups merge additively. Existing local records always win; incompatible
       // immutable item/attempt IDs are rejected before any writes.
       for (const item of incoming.items) {
@@ -139,8 +164,8 @@ export class DexieStorage implements StudyStorage {
       }
       for (const attempt of incoming.attempts) {
         const existing = local.attempts.find(a => a.id === attempt.id);
-        const canonical = (a: Attempt) => JSON.stringify({ ...AttemptSchema.parse(a), selected: [...a.selected].sort() });
-        if (existing && canonical(existing) !== canonical(attempt)) throw new Error('An attempt ID conflicts with local history.');
+        const canonical = (a: Attempt) => normaliseRecord('attempts', a);
+        if (existing && !equal(canonical(existing), canonical(attempt))) throw new Error('An attempt ID conflicts with local history.');
       }
       const merged = Object.fromEntries(Object.keys(local).map(key => {
         const k = key as keyof Library;
