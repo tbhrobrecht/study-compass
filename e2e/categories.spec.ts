@@ -1,4 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { parseCsv } from '../src/domain/csv';
+import { offlineHost } from './offline-host';
 
 const mainNav = (page: Page, name: string) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click();
 const category = (page: Page, name: string) => page.getByRole('navigation', { name: 'Learning category' }).getByRole('button', { name, exact: true }).click();
@@ -96,4 +99,102 @@ test('language study stays usable without browser speech', async ({ page }) => {
   await page.getByRole('button', { name: 'Reveal answer' }).click();
   await page.getByRole('button', { name: 'Good', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Session complete' })).toBeVisible();
+});
+
+test('uploads an HSK workbook before creating a learning set and preserves its language columns', async ({ page, context, browserName }) => {
+  const host = await offlineHost();
+  try {
+  await page.goto(host.url);
+  await mainNav(page, 'Library');
+  await category(page, 'Languages');
+  await page.getByRole('button', { name: 'New language' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('HSK6');
+  await page.getByLabel('Target language tag').fill('zh-CN');
+  await page.getByRole('button', { name: 'Save language' }).click();
+  const upload = page.getByLabel('Choose Excel or CSV file');
+  await expect(upload).toBeEnabled();
+  const picker = page.waitForEvent('filechooser');
+  await upload.click();
+  await (await picker).setFiles('e2e/fixtures/hsk-synthetic.xlsx');
+  await page.getByRole('combobox', { name: 'Worksheet', exact: true }).selectOption({ label: 'Vocabulary' });
+  await expect(page.getByText('1 rows · 1 new · 0 duplicates skipped')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Import 1 new items' })).toBeDisabled();
+  await expect(page.getByText('xué xí', { exact: true })).toBeVisible();
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await page.screenshot({ path: test.info().outputPath('hsk-import-empty.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Create learning set for HSK6' }).click();
+  await expect(page.getByLabel('Name', { exact: true })).toBeFocused();
+  await page.getByLabel('Name', { exact: true }).fill('Vocabulary');
+  await page.getByRole('button', { name: 'Save learning set' }).click();
+  await expect(page.getByLabel('Destination learning set')).not.toHaveValue('');
+  await page.getByRole('button', { name: 'Import 1 new items' }).click();
+  await expect(page.getByText('Imported 1 new items. Existing progress preserved.')).toBeVisible();
+  await page.reload();
+  await mainNav(page, 'Library');
+  await category(page, 'Languages');
+  await page.getByText('View & export', { exact: true }).click();
+  await page.getByText('学习', { exact: true }).click();
+  await expect(page.getByText('我学习中文。', { exact: true })).toBeVisible();
+  const downloadEvent = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export cards', exact: true }).click();
+  const download = await downloadEvent;
+  const exported = parseCsv(await readFile((await download.path())!, 'utf8'));
+  expect(exported.rows[0]).toMatchObject({ term: '学习', definition: 'To study', metadata: { 'no.': '1', level: '6', 'mastered ☐': 'true', pinyin: 'xué xí' } });
+  // A corrupt workbook clears the previous preview and leaves storage untouched.
+  await upload.setInputFiles({ name: 'invalid.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('invalid') });
+  await expect(page.getByText(/Could not read this Excel workbook/)).toBeVisible();
+  await expect(page.locator('.import-preview')).toHaveCount(0);
+  // The reader and all of its assets must also work offline after a reload.
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await host.close();
+  if (browserName !== 'webkit') await context.setOffline(true);
+  await page.reload();
+  await mainNav(page, 'Library');
+  await category(page, 'Languages');
+  await upload.setInputFiles('e2e/fixtures/hsk-synthetic.xlsx');
+  await page.getByRole('combobox', { name: 'Worksheet', exact: true }).selectOption({ label: 'Vocabulary' });
+  await expect(page.getByText('1 rows · 0 new · 1 duplicates skipped')).toBeVisible();
+  await mainNav(page, 'Study');
+  await page.getByLabel('Translation direction').selectOption('reference-first');
+  await page.getByRole('button', { name: /^Flashcards/ }).click();
+  await expect(page.locator('.question-text')).toHaveText('To study');
+  await expect(page.locator('.vocabulary-details')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Reveal answer' }).click();
+  await expect(page.getByText('学习', { exact: true })).toBeVisible();
+  await expect(page.getByText('xué xí', { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 844 });
+  expect(await page.locator('.shell').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({ path: test.info().outputPath('hsk-card-mobile.png'), fullPage: true });
+  } finally { await host.close(); }
+});
+
+test('keeps a 2500-card language library responsive and searches beyond the first batch', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('/');
+  await mainNav(page, 'Library'); await category(page, 'Languages');
+  await page.getByRole('button', { name: 'New language' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Synthetic HSK6');
+  await page.getByLabel('Target language tag').fill('zh-CN');
+  await page.getByRole('button', { name: 'Save language' }).click();
+  await page.getByRole('button', { name: 'Create learning set for Synthetic HSK6' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Vocabulary');
+  await page.getByRole('button', { name: 'Save learning set' }).click();
+  const upload = page.getByLabel('Choose Excel or CSV file'); await expect(upload).toBeEnabled();
+  const csv = 'Word,English Translation,Pinyin\n' + Array.from({ length: 2500 }, (_, index) => `词语 ${index + 1},Synthetic meaning ${index + 1},cí yǔ`).join('\n');
+  await upload.setInputFiles({ name: 'synthetic-hsk.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await page.getByRole('button', { name: 'Import 2500 new items' }).click();
+  await expect(page.getByText('Imported 2500 new items. Existing progress preserved.')).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('.item-detail')).toHaveCount(0);
+  await page.getByText('View & export', { exact: true }).click();
+  await expect(page.locator('.item-detail')).toHaveCount(50);
+  await page.getByRole('button', { name: 'Show more items' }).click();
+  await expect(page.locator('.item-detail')).toHaveCount(100);
+  await page.getByLabel('Search material').fill('词语 2500');
+  await expect(page.locator('.item-detail')).toHaveCount(1);
+  await page.getByText('词语 2500', { exact: true }).click();
+  await expect(page.getByText('Synthetic meaning 2500', { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 844 });
+  expect(await page.locator('.shell').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({ path: test.info().outputPath('hsk-large-library.png'), fullPage: true });
 });

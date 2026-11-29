@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseCsv, exportCsv } from '../src/domain/csv';
 import { contentKey } from '../src/domain/model';
+import { vocabularyDetails } from '../src/domain/vocabulary';
 import { card, now, question } from './fixtures';
 const header = 'question,option_a,option_b,option_c,option_d,correct_answer';
 
@@ -9,6 +10,29 @@ describe('legacy CSV import and validation', () => {
   it('reads two-column vocabulary and optional formulas', () => {
     expect(parseCsv('term,definition\nA,a').rows).toEqual([{ kind: 'card', term: 'A', definition: 'a', formula: '', metadata: {} }]);
     expect(parseCsv('term,definition,formula\nX,x,x = y + 1').rows[0]).toMatchObject({ formula: 'x = y + 1' });
+  });
+  it('imports HSK headers, displays optional language details and round trips every extra column', () => {
+    const preview = parseCsv('No.,Word,Pinyin,POS,Level,Example   Sentence,Sentence Pinyin,English Translation,Mastered ☐\n1,学习,xué xí,verb,6,我学习中文。,Wǒ xué xí Zhōng wén.,To study,☑');
+    expect(preview.errors).toEqual([]);
+    const draft = preview.rows[0];
+    expect(draft).toMatchObject({ kind: 'card', term: '学习', definition: 'To study', metadata: { 'no.': '1', pinyin: 'xué xí', pos: 'verb', level: '6', 'mastered ☐': '☑' } });
+    expect(vocabularyDetails(draft.metadata).map(d => [d.label, d.value])).toEqual([
+      ['Pronunciation', 'xué xí'], ['Part of speech', 'verb'], ['Level', '6'],
+      ['Example sentence', '我学习中文。'], ['Sentence pronunciation', 'Wǒ xué xí Zhōng wén.'],
+    ]);
+    const item = { ...draft, id: 'hsk', deckId: 'd', createdAt: now };
+    expect(parseCsv(exportCsv([item], 'card')).rows).toEqual([draft]);
+    expect(parseCsv(exportCsv([item], 'card'), [item]).duplicates).toBe(1);
+  });
+  it('accepts vocabulary aliases with spaces, underscores or hyphens and optional blanks', () => {
+    const preview = parseCsv('Target_Text,English-Translation,Pronunciation,Part_of_speech,Example Sentence,Sentence Translation\n书,Book,shū,noun,,');
+    expect(preview.errors).toEqual([]);
+    expect(preview.rows[0]).toMatchObject({ term: '书', definition: 'Book' });
+    expect(vocabularyDetails(preview.rows[0].metadata).map(d => d.value)).toEqual(['shū', 'noun']);
+    expect(parseCsv('Word,English Translation\n书,').errors).toHaveLength(1);
+    expect(parseCsv('Word,Translation,Meaning\n书,Book,Book').errors[0].message).toContain('ambiguity');
+    // Existing canonical formats may already use an alias as arbitrary metadata.
+    expect(parseCsv('term,definition,word\nA,a,legacy').rows[0].metadata).toEqual({ word: 'legacy' });
   });
   it('preserves quoted commas, multiline fields, escaped quotes, BOM and UTF-8 symbols', () => {
     const preview = parseCsv('\uFEFFterm,definition,formula\r\n"成本","First, line\r\nA ""quoted"" idea","π × ΔQ ≤ ∞"');
@@ -52,8 +76,14 @@ describe('legacy CSV import and validation', () => {
       expect(result.rows[0].metadata).toEqual(item.metadata);
     }
   });
+  it('exports missing metadata as empty cells even for column names inherited by JavaScript objects', () => {
+    const items: (typeof card)[] = [{ ...card, metadata: { constructor: 'Source value' } }, { ...card, id: 'another', term: 'Another', metadata: {} }];
+    const preview = parseCsv(exportCsv(items, 'card'));
+    expect(preview.errors).toEqual([]);
+    expect(preview.rows.map(row => row.metadata.constructor)).toEqual(['Source value', '']);
+  });
   it('loads the shipped examples', () => {
-    for (const name of ['questions', 'vocabulary']) {
+    for (const name of ['questions', 'vocabulary', 'languages']) {
       const p = parseCsv(readFileSync(`public/examples/${name}.csv`, 'utf8'));
       expect(p.errors).toEqual([]); expect(p.rows.length).toBeGreaterThan(1);
       expect(p.rows.map((r, i) => ({ ...r, id: `id${i}`, deckId: 'd', createdAt: now }))).toHaveLength(3);

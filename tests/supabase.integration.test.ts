@@ -10,6 +10,9 @@ import { normaliseRecord, tables, type Operation } from '../src/domain/sync';
 import { fixture, now } from './fixtures';
 import { startSession } from '../src/domain/study';
 import { defaultFilter, emptyLibrary, type Card } from '../src/domain/model';
+import { parseCsv } from '../src/domain/csv';
+import { createBackup, parseBackup } from '../src/domain/backup';
+import { readFileSync } from 'node:fs';
 
 // Opt-in: this suite can create/delete ONLY disposable users on the isolated
 // project. The administrative key stays in this Node test process, never Vite.
@@ -110,6 +113,66 @@ describe.skipIf(process.env.STUDYCOMPASS_SUPABASE_TEST !== '1')('real local Supa
     expect((await push([op('subjects', subject.id, { id: subject.id, name: subject.name }, 1)])).error?.message).toMatch(/category/i);
     expect((await push([op('settings', 'preferences', { id: 'preferences', theme: 'dark', autoPronounce: 'yes' }, 1)])).error?.message).toMatch(/pronunciation/i);
   });
+  it('preserves HSK metadata and accepts the same surrounding whitespace as typed answers on the client', async () => {
+    const subject = { id: 'hsk-zh', name: 'HSK6', language: { targetLocale: 'zh-CN', referenceLocale: 'en' } };
+    const deck = { id: 'hsk-deck', subjectId: subject.id, lectureId: null, name: 'Vocabulary', createdAt: now };
+    const preview = parseCsv(readFileSync('public/examples/languages.csv', 'utf8'));
+    expect(preview.errors).toEqual([]);
+    const items = preview.rows.map((row, index) => ({ ...row, id: `hsk-${index}`, deckId: deck.id, createdAt: now }));
+    const session = startSession('cards', items, { ...defaultFilter, category: 'languages' }, 'all-or-nothing', 'hsk-typed', now, 1, 0,
+      { type: 'typed-translation', direction: 'reference-first' });
+    const item = items.find(item => item.id === session.queue[0])! as Card;
+    const whitespace = [9, 10, 11, 12, 13, 32, 160, 5760, ...Array.from({ length: 11 }, (_, i) => 8192 + i), 8232, 8233, 8239, 8287, 12288, 65279];
+    const attempts = whitespace.map(code => ({ id: `hsk-space-${code}`, itemId: item.id, sessionId: session.id, at: now,
+      responseMs: 1, selected: [], recall: null, policy: session.policy, typedAnswer: String.fromCodePoint(code) + item.term + String.fromCodePoint(code), score: 1, perfect: true }));
+    const source = { ...emptyLibrary(), subjects: [subject], decks: [deck], items, sessions: [{ ...session, answered: true }], attempts };
+    const backup = parseBackup(createBackup(source, now));
+    const result = await b.rpc('study_sync_push', { p_operations: tables.flatMap(entity => backup[entity].map(row => op(entity, row.id, normaliseRecord(entity, row)))) });
+    expect(result.error?.message).toBeUndefined();
+    const pulled = await b.rpc('study_sync_pull', { p_after: 0, p_limit: 200 });
+    expect(pulled.error?.message).toBeUndefined();
+    expect(pulled.data).toEqual(expect.arrayContaining(items.map(data => expect.objectContaining({ entity: 'items', data }))));
+    expect(pulled.data).toEqual(expect.arrayContaining(attempts.map(data => expect.objectContaining({ entity: 'attempts', data }))));
+  });
+  it('uploads 2500 synthetic language cards and restores their metadata on a fresh device', async () => {
+    const bulkEmail = `hsk-bulk-${email}`;
+    const created = await admin.auth.admin.createUser({ email: bulkEmail, password, email_confirm: true });
+    expect(created.error).toBeNull();
+    const accountId = created.data.user!.id; ids.push(accountId);
+    const devices = [];
+    for (let i = 0; i < 2; i++) {
+      const tokens = new Map<string, string>();
+      const config = { url, publishableKey: key, redirectUrl: 'http://127.0.0.1:4173/' };
+      const auth = new SupabaseAuth(config, { getItem: k => tokens.get(k) ?? null, setItem: (k, v) => { tokens.set(k, v); }, removeItem: k => { tokens.delete(k); } });
+      auths.push(auth); await auth.start(); await auth.signIn(bulkEmail, password);
+      const storage = new DexieStorage(new StudyDatabase(`hsk-bulk-${crypto.randomUUID()}`), true); stores.push(storage);
+      const sync = new SyncCoordinator(new SyncLocal(storage), new SupabaseCloud(config, auth, accountId)); runners.push(sync);
+      devices.push({ storage, sync });
+    }
+    const subject = { id: 'bulk-zh', name: 'HSK6 synthetic test', language: { targetLocale: 'zh-CN', referenceLocale: 'en' } };
+    const deck = { id: 'bulk-zh-deck', subjectId: subject.id, lectureId: null, name: 'Vocabulary', createdAt: now };
+    const draft = parseCsv(readFileSync('public/examples/languages.csv', 'utf8')).rows[1] as Omit<Card, 'id' | 'deckId' | 'createdAt'>;
+    const rows = Array.from({ length: 2500 }, (_, i) => ({ ...draft, term: `词语 ${i + 1}`, definition: `Synthetic meaning ${i + 1}` }));
+    const [laptop, phone] = devices;
+    const started = Date.now();
+    const checkpoint = (stage: string) => console.log(`HSK bulk ${stage}: ${Date.now() - started} ms`);
+    laptop.sync.subscribe(() => { const state = laptop.sync.getSnapshot(); if (state.pending % 500 === 0) checkpoint(`pending ${state.pending}, ${state.phase}`); });
+    await laptop.storage.saveSubject(subject); await laptop.storage.saveDeck(deck);
+    await laptop.storage.importItems(deck.id, rows, () => crypto.randomUUID(), now);
+    checkpoint('local import');
+    await laptop.sync.sync(true);
+    checkpoint('upload');
+    expect(laptop.sync.getSnapshot()).toMatchObject({ phase: 'idle', pending: 0, error: null });
+    await phone.sync.sync(true);
+    checkpoint('download');
+    expect(phone.sync.getSnapshot()).toMatchObject({ phase: 'idle', pending: 0, error: null });
+    const downloaded = await phone.storage.load();
+    expect(downloaded.items).toEqual((await laptop.storage.load()).items);
+    expect(downloaded.items).toHaveLength(2500);
+    expect(parseBackup(createBackup(downloaded, now)).items).toEqual(downloaded.items);
+    checkpoint('backup');
+    expect(await phone.storage.importItems(deck.id, rows, () => crypto.randomUUID(), now)).toBe(0);
+  }, 180000);
   it('supports password reset and deletes only the authenticated user with all owned cloud rows',async()=>{
     const reset=await a.auth.resetPasswordForEmail(email,{redirectTo:'http://127.0.0.1:4173/'});expect(reset.error).toBeNull();
     const token=(await a.auth.getSession()).data.session!.access_token;

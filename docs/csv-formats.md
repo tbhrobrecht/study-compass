@@ -2,6 +2,12 @@
 
 Files must be UTF-8 (with or without a BOM), comma-delimited and under 20 MB in the import UI. Use the CSV UTF-8 export setting in spreadsheet software. Header names are trimmed and case-insensitive; repeated/empty headers and inconsistent field counts are rejected. Empty rows are ignored. Every data row must be valid before import is enabled. Row numbers are CSV record numbers, including the header, rather than physical text lines when fields span lines.
 
+The importer also accepts unencrypted Excel workbooks (`.xlsx`, maximum 20 MB). Choose a worksheet when a workbook has several. Its first row must contain headers; the same validation, preview, duplicate and atomic import rules apply as for CSV. Reading happens on the device and works offline. Legacy `.xls` files must be saved as `.xlsx` or CSV first. Excel formulas are not executed: only their saved cell results are read; save/recalculate the workbook in Excel if results are missing. Exports remain CSV and versioned JSON backups.
+
+Workbook parsing runs in a local worker with a 30-second deadline. Oversized workbooks are rejected with guidance to split/export them: maximum 64 MB expanded archive contents, 32 worksheets, two million cells, and 20 MB of converted worksheet text. These limits are independent of the compressed `.xlsx` file size. No partial import is saved when reading fails.
+
+You can choose and preview a file before creating a language/subject or learning set. Create a learning set in the import panel or beside its language, then save it to select it as the destination. Topics are optional. A single available learning set is selected automatically. With several sets, choose the destination explicitly. No items are saved until **Import** is pressed.
+
 Standard CSV quoting applies: enclose a field containing commas, quotes or newlines in double quotes, and escape a double quote by doubling it. Leading/trailing field whitespace is trimmed. Unicode, formula symbols and interior newlines remain text; formulas are displayed, never evaluated as spreadsheet code or HTML.
 
 ## Vocabulary
@@ -21,6 +27,16 @@ Opportunity cost,"The next best alternative forgone.",
 ```
 
 `term` and `definition` must be nonempty. An empty/missing formula is allowed.
+
+Language spreadsheets also accept `Word`, `Target text` or `Hanzi` for `term`, and `Translation`, `English Translation` or `Meaning` for `definition`. These aliases ignore case, repeated whitespace, underscores and hyphens. If the canonical header is present it takes priority, preserving other columns as metadata for compatibility. Otherwise multiple columns matching the same required field are rejected as ambiguous. `English Translation` is the word's definition; use `Sentence Translation` for the example's translation.
+
+For example, this header can be imported directly without renaming:
+
+```csv
+No.,Word,Pinyin,POS,Level,Example   Sentence,Sentence Pinyin,English Translation,Mastered ☐
+```
+
+Optional `Pinyin`/`Pronunciation`/`Romanization`, `POS`/`Part of speech`, `Level`/`HSK Level`, `Example Sentence`, `Sentence Pinyin`/`Sentence Pronunciation`, and `Sentence Translation`/`Example Translation` are retained as metadata and displayed in the preview, library item details and after revealing/checking a flashcard answer. They stay hidden before answering in either translation direction. Empty optional values are allowed. Original metadata keys are trimmed and lowercased, as with legacy CSV columns, and survive CSV export and JSON backup without a schema migration. `No.` and `Mastered ☐` are retained as source metadata; they do not replace stable item IDs or create review attempts. The shipped Language example uses synthetic beginner vocabulary, not a private HSK6 dataset.
 
 ## Multiple choice
 

@@ -53,7 +53,7 @@ test('imports both legacy CSV types with validation, duplicates and export', asy
   await page.getByRole('combobox', { name: 'Topic', exact: true }).selectOption({ label: 'Supply & demand' });
   await page.getByRole('button', { name: 'Save learning set' }).click();
   await page.getByLabel('Destination learning set').selectOption({ label: 'Microeconomics / Week 1' });
-  const upload = page.getByLabel('Choose CSV file');
+  const upload = page.getByLabel('Choose Excel or CSV file');
   const csv = Buffer.from('term,definition,formula\nElasticity,"A response,\nwith a second line.","ε = %ΔQ / %ΔP"\nElasticity,"A response,\nwith a second line.","ε = %ΔQ / %ΔP"');
   await upload.setInputFiles({ name: 'vocabulary.csv', mimeType: 'text/csv', buffer: csv });
   await expect(page.getByText('2 rows · 1 new · 1 duplicates skipped')).toBeVisible();

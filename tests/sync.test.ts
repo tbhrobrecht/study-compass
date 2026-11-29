@@ -33,6 +33,22 @@ function device(cloud = new Cloud()) { const storage = new DexieStorage(new Stud
 afterEach(async () => { runners.splice(0).forEach(r => r.stop()); for (const s of stores.splice(0)) await s.db.delete(); });
 
 describe('durable account synchronisation', () => {
+  it('does not rewrite records or invalidate local session revisions on matching acknowledgements and download echoes', async () => {
+    const a = device(); await a.storage.restore(fixture());
+    const before = await a.storage.load();
+    let writes = 0;
+    a.storage.db.items.hook('updating', () => { writes++; });
+    a.storage.db.sessions.hook('updating', () => { writes++; });
+    await a.sync.sync(true);
+    expect(await a.storage.load()).toEqual(before);
+    expect(writes).toBe(0);
+    const echo = [...a.cloud.rows.values()].sort((left, right) => Number(BigInt(left.seq) - BigInt(right.seq)));
+    await a.local.stage(echo.map((record, index) => ({ ...record, seq: String(1000 + index) })));
+    await a.local.applyInbox();
+    expect(await a.storage.load()).toEqual(before);
+    expect(writes).toBe(0);
+    expect((await a.local.status()).pending).toBe(0);
+  });
   it('resumes a bulk upload in smaller batches after a lost acknowledgement and publishes progress', async () => {
     const a=device();const source=fixture();const library={...emptyLibrary(),subjects:source.subjects,decks:source.decks.map(d=>({...d,lectureId:null})),items:Array.from({length:336},(_,i)=>({...structuredClone(source.items[0]),id:`bulk-${i}`,question:`Synthetic question ${i}`}))};
     await a.storage.restore(library);const sizes:number[]=[];const counts:number[]=[];let interrupted=false;

@@ -1,6 +1,7 @@
 import Papa from 'papaparse';
 import { contentKey, ItemSchema, type Draft, type Item, type AnswerId, validateQuestion } from './model';
 import { normaliseAnswers } from './assessment';
+import { vocabularyAliases, vocabularyHeader } from './vocabulary';
 
 export interface ImportIssue { row: number; message: string }
 export interface CsvPreview { kind: 'card' | 'mcq' | null; rows: Draft[]; errors: ImportIssue[]; warnings: string[]; duplicates: number; total: number }
@@ -15,9 +16,14 @@ export function parseCsv(text: string, existing: readonly Item[] = []): CsvPrevi
   if (!rawHeaders) { result.errors.push({ row: 1, message: 'The CSV is empty.' }); return result; }
   const headers = rawHeaders.map(h => h.trim().toLowerCase());
   if (new Set(headers).size !== headers.length || headers.some(h => !h)) result.errors.push({ row: 1, message: 'Headers must be nonempty and unique.' });
-  result.kind = mcqHeaders.every(h => headers.includes(h)) ? 'mcq' : vocabHeaders.every(h => headers.includes(h)) ? 'card' : null;
-  if (!result.kind) { result.errors.push({ row: 1, message: 'Expected term,definition[,formula] or question,option_a,option_b,option_c,option_d,correct_answer[,explanation].' }); return result; }
-  const known = result.kind === 'card' ? [...vocabHeaders, 'formula'] : [...mcqHeaders, 'explanation'];
+  const sources = vocabHeaders.map(field => headers.includes(field) ? [field] : headers.filter(h => vocabularyAliases[field as keyof typeof vocabularyAliases].includes(vocabularyHeader(h))));
+  result.kind = mcqHeaders.every(h => headers.includes(h)) ? 'mcq' : sources.every(matches => matches.length) ? 'card' : null;
+  if (!result.kind) { result.errors.push({ row: 1, message: 'Expected term/word and definition/translation/English Translation, or question,option_a,option_b,option_c,option_d,correct_answer[,explanation].' }); return result; }
+  if (result.kind === 'card' && sources.some(matches => matches.length > 1)) {
+    result.errors.push({ row: 1, message: 'Multiple columns map to term or definition. Keep one word column and one translation column to avoid ambiguity.' });
+    return result;
+  }
+  const known = result.kind === 'card' ? [...sources.flat(), 'formula'] : [...mcqHeaders, 'explanation'];
   const extra = headers.filter(h => !known.includes(h));
   if (extra.length) result.warnings.push(`Additional columns preserved as metadata: ${extra.join(', ')}.`);
   if (extra.some(h => h.endsWith('_image'))) result.warnings.push('Legacy image references are preserved but images are not imported or displayed in this milestone.');
@@ -32,8 +38,9 @@ export function parseCsv(text: string, existing: readonly Item[] = []): CsvPrevi
     try {
       let draft: Draft;
       if (result.kind === 'card') {
-        if (!values.term || !values.definition) throw new Error('Term and definition are required.');
-        draft = { kind: 'card', term: values.term, definition: values.definition, formula: values.formula ?? '', metadata };
+        const term = values[sources[0][0]], definition = values[sources[1][0]];
+        if (!term || !definition) throw new Error('Term and definition are required.');
+        draft = { kind: 'card', term, definition, formula: values.formula ?? '', metadata };
       } else {
         if (!values.question) throw new Error('Question text is required.');
         const options = (['a', 'b', 'c', 'd'] as AnswerId[]).filter(id => values[`option_${id}`]).map(id => ({ id, text: values[`option_${id}`] }));
@@ -62,7 +69,7 @@ export function exportCsv(items: readonly Item[], kind: 'card' | 'mcq'): string 
     if (i.kind === 'card') Object.assign(row, { term: i.term, definition: i.definition, formula: i.formula });
     else Object.assign(row, { question: i.question, correct_answer: i.correct.join(','), explanation: i.explanation,
       ...Object.fromEntries((['a', 'b', 'c', 'd'] as AnswerId[]).map(id => [`option_${id}`, i.options.find(o => o.id === id)?.text ?? ''])) });
-    return fields.map(f => row[f] ?? '');
+    return fields.map(f => Object.hasOwn(row, f) ? row[f] : '');
   });
   return '\uFEFF' + Papa.unparse({ fields, data: rows }, { newline: '\r\n' });
 }

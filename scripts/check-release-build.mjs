@@ -29,3 +29,5 @@ for(const file of walk(directory).filter(path=>/\.(js|html|json)$/.test(path))) 
   }
 }
 console.log('Production gate: four invalid configurations rejected; HTTPS Pages subpath build and credential scan passed. Placeholder public configuration only; hosted connectivity has not been claimed.');
+const browser=spawnSync(process.execPath,['node_modules/@playwright/test/cli.js','test','e2e/release.spec.ts','--workers=2','--output=test-results/release'],{stdio:'inherit',env:{...process.env,STUDYCOMPASS_RELEASE_TEST:'1',PLAYWRIGHT_HTML_OUTPUT_DIR:'playwright-report/release'}});
+if(browser.status!==0)process.exitCode=browser.status??1;
