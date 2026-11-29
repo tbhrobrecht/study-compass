@@ -113,6 +113,10 @@ export class SyncLocal {
         const pending = await this.db.syncOutbox.get(key);
         const previous = await this.db.syncVersions.get(key);
         if (previous && remote.version < previous.version) continue;
+        // A push acknowledgement already installed this exact server version.
+        // Pulling its echo must not rewrite the whole library or bump sessions'
+        // local revision counters when no local write is pending.
+        if (!pending && previous?.version === remote.version && equal(previous.data, remote.data)) continue;
         if (pending && !equal(pending.data, remote.data)) {
           if (pending.baseVersion !== remote.version) await this.conflict(pending, remote);
         } else {
@@ -168,7 +172,10 @@ export class SyncLocal {
             await this.db.syncOutbox.delete(original.key);
           } else if (latest) await this.db.syncOutbox.put({ ...latest, baseVersion: result.record.version });
           // Never overwrite a later local edit with the earlier in-flight payload.
-          if (!latest || latest.opId === original.opId) await this.putRemote(result.record);
+          // The matching operation was created in the same transaction as the
+          // live row. Its acknowledgement has no new content to install, and
+          // must not invalidate the local session revision while studying.
+          if (!latest) await this.putRemote(result.record);
           await this.db.syncConflicts.delete(original.key);
         }
         await this.db.syncVersions.put({ key, version: result.record.version, data: result.record.data });

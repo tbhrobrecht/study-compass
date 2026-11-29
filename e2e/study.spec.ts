@@ -53,7 +53,7 @@ test('imports both legacy CSV types with validation, duplicates and export', asy
   await page.getByRole('combobox', { name: 'Topic', exact: true }).selectOption({ label: 'Supply & demand' });
   await page.getByRole('button', { name: 'Save learning set' }).click();
   await page.getByLabel('Destination learning set').selectOption({ label: 'Microeconomics / Week 1' });
-  const upload = page.getByLabel('Choose CSV file');
+  const upload = page.getByLabel('Choose Excel or CSV file');
   const csv = Buffer.from('term,definition,formula\nElasticity,"A response,\nwith a second line.","ε = %ΔQ / %ΔP"\nElasticity,"A response,\nwith a second line.","ε = %ΔQ / %ΔP"');
   // A preview can render before the shared persistence action releases the picker.
   await expect(upload).toBeEnabled();

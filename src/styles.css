@@ -39,7 +39,16 @@ input, select, textarea {
   font-size: 1rem;
 }
 input:disabled, select:disabled { opacity: .6; }
-select { text-overflow: ellipsis; }
+select {
+  /* WebKit's native select can overflow a narrow label for long option names. */
+  appearance: none;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2 4 4 4 4-4' fill='none' stroke='%236f8199' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+}
 label { display: flex; flex-direction: column; gap: 7px; font-size: .875rem; font-weight: 600; color: var(--muted); margin: 0 0 16px; min-width: 0; }
 input[type=file] { font-size: .875rem; padding: 4px; text-overflow: ellipsis; }
 input[type=file]::file-selector-button { min-height: 44px; background: var(--soft); color: var(--ink); border: 0; border-radius: 6px; padding: 8px 12px; margin-right: 8px; font: inherit; font-weight: 650; cursor: pointer; }
@@ -247,6 +256,7 @@ progress::-moz-progress-bar { background: var(--primary); }
 .deck-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--line); padding-block: 16px; }
 .deck-row:last-child { padding-bottom: 0; }
 .deck-row h3, .deck-row p { margin: 0; }
+.deck-row > .grow { flex-basis: 160px; }
 .deck-symbol { font-size: 20px; }
 .deck-details { width: 100%; }
 .deck-details > summary { color: var(--primary); font-size: .875rem; font-weight: 600; }
@@ -265,6 +275,10 @@ summary { cursor: pointer; min-height: 44px; align-content: center; overflow-wra
 .preview-list { padding-left: 20px; font-size: .875rem; overflow-wrap: anywhere; }
 .preview-list li { padding: 4px 0; }
 .preserve { white-space: pre-wrap; overflow-wrap: anywhere; }
+.vocabulary-details { margin: 16px 0; font-size: .9375rem; }
+.vocabulary-details > div { margin-bottom: 10px; }
+.vocabulary-details dt { color: var(--muted); font-size: .8125rem; font-weight: 600; }
+.vocabulary-details dd { margin: 3px 0 0; line-height: 1.6; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; padding: 14px; background: var(--soft); color: var(--ink); border-radius: 8px; max-width: 100%; }
 
 .session-shell { max-width: 840px; padding-top: clamp(16px, 3vw, 32px); }

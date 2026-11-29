@@ -27,7 +27,7 @@ if (csvPath) {
       await page.getByLabel('Name', { exact: true }).fill(`${subject} questions`);
       await page.getByRole('button', { name: 'Save learning set' }).click();
       await page.getByLabel('Destination learning set').selectOption({ label: `${subject} / ${subject} questions` });
-      await page.getByLabel('Choose CSV file').setInputFiles(csvPath);
+      await page.getByLabel('Choose Excel or CSV file').setInputFiles(csvPath);
       await expect(page.getByText(`${parsed.total} rows · ${parsed.rows.length} new · ${parsed.duplicates} duplicates skipped`)).toBeVisible();
       await page.getByRole('button', { name: `Import ${parsed.rows.length} new items` }).click();
       await expect(page.getByText(`Imported ${parsed.rows.length} new items. Existing progress preserved.`)).toBeVisible();
@@ -63,7 +63,7 @@ if (csvPath) {
       await expect(page.getByRole('button', { name: 'Next question' })).toBeVisible();
       await nav('Library');
       await page.getByLabel('Destination learning set').selectOption({ label: `${subject} / ${subject} questions` });
-      await page.getByLabel('Choose CSV file').setInputFiles(csvPath);
+      await page.getByLabel('Choose Excel or CSV file').setInputFiles(csvPath);
       await expect(page.getByText(`${parsed.total} rows · 0 new · ${parsed.total} duplicates skipped`)).toBeVisible();
       await nav('Progress');
       await expect(page.getByText('100%', { exact: true }).first()).toBeVisible();

@@ -1,6 +1,8 @@
 # Learning categories
 
-Study, Library, and Progress share a category selector. In the Library, create a language or subject, add optional topics, then create learning sets. Edit a set to rename it, assign a topic, or move it within its category. Move sets out of a topic before moving the topic to another language or subject. Use **Add material** or import CSV. A language vocabulary CSV puts the target text in `term` and the translation in `definition`. Import and export use the existing CSV formats and duplicate rules. CSV carries items, while JSON backups carry the hierarchy and review history.
+Study, Library, and Progress share a category selector. In the Library, create a language or subject, add optional topics, then create learning sets. Edit a set to rename it, assign a topic, or move it within its category. Move sets out of a topic before moving the topic to another language or subject. Use **Add material** or import Excel (`.xlsx`) or CSV. Vocabulary accepts `term`/`Word` for the target text and `definition`/`English Translation` for its translation; see [supported headers and optional language details](csv-formats.md). Imports retain the existing duplicate rules. CSV carries items, while JSON backups carry the hierarchy and review history.
+
+Open **View & export** to browse a learning set. Material is rendered on demand in batches of 50; **Show more items** reveals the next batch. Search always checks the whole set, including items outside the visible batch. This keeps large vocabulary libraries usable while retaining complete exports.
 
 A language stores two language tags, such as `fr-FR` and `en`. Both card exercises use the selected direction for the whole session. Typed answers require the stored spelling, including case, accents, and punctuation. Comparison ignores surrounding whitespace and normalises Unicode and line endings. Each submitted answer is saved with its review attempt. An unsubmitted draft can be lost on leaving or reloading the session. Quick Practice and the existing MCQ exam are available in both categories. Academic flashcards still display their formulas.
 
@@ -13,6 +15,10 @@ Translation sessions expose playback for the prompt and for the answer once it i
 - The exercise registry defines category availability, item kind, interaction, session lifecycle and settings. Translation settings are an optional discriminated session payload. Typed translation and recall share queueing, revision checks, bookmarking, results and progress. Their evaluators share the existing attempt format with a typed-response field for exact translation. The choice path still uses the original MCQ evaluator.
 - To add listening, dictation, pronunciation, grammar, or sentence construction, register the interaction and its required capabilities, add a session payload where persistence is needed, and keep media access in platform adapters. Numerical, formula-completion and case-study modes can add their own item and answer types and use the same session/attempt pipeline. A future exam can compose registered exercise types. The current MCQ mock exam retains its timer, resume and scoring behavior.
 - The additive Supabase migration extends the existing validation and typed-score checks. It preserves authentication, RLS, versioned push/pull, receipts, and entity order. For a future rollout, apply the SQL migration before clients write category exercises and use upgraded clients on all devices that share an account. Older clients cannot interpret typed attempts. Fresh setups use the regenerated bootstrap.
+
+## Hosted migration outcome
+
+29 November 2026: the user reports that the transactional learning-categories update succeeded on the existing StudyCompass Supabase project (`cbbrvizhqtdpyiweqswa`) and that the subsequent production verification query passed all ten checks. This records user-operated schema verification; the assistant did not access the hosted database. The merged source at `2b409a1` passed both GitHub CI jobs. Publication of that frontend revision and hosted acceptance of language exercises are separate steps and are not confirmed by the SQL results.
 
 ## Integration review
 

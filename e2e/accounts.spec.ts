@@ -57,7 +57,10 @@ test('registration, explicit guest merge, two devices, offline replay, persisten
     await nav(phone,'Settings');await account(phone).getByRole('button',{name:'Sign out on this device'}).click();await expect(phone.getByRole('button',{name:'Try the example deck'})).toBeVisible();await expect(phone.getByLabel('Account sync status')).toHaveCount(0);
     const created=await admin.auth.admin.createUser({email:other,password,email_confirm:true});ids.push(created.data.user!.id);await login(phone,other,password);await expect(phone.getByRole('button',{name:'Try the example deck'})).toBeVisible();
     await nav(page,'Settings');await page.screenshot({path:testInfo.outputPath('account-settings.png'),fullPage:true});
-    const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Download full backup'}).click();const backup=await downloadPromise;await page.getByLabel('Choose backup to restore').setInputFiles((await backup.path())!);await page.getByRole('dialog',{name:'Review library merge'}).getByRole('button',{name:'Confirm merge'}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
+    const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Download full backup'}).click();const backup=await downloadPromise;
+    const restoreInput = page.getByLabel('Choose backup to restore');
+    await expect(restoreInput).toBeEnabled();
+    await restoreInput.setInputFiles((await backup.path())!);await page.getByRole('dialog',{name:'Review library merge'}).getByRole('button',{name:'Confirm merge'}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
     const sibling=await context.newPage();await sibling.goto('/');await expect(sibling.getByLabel('Account sync status')).toContainText(email);
     await account(page).getByRole('button',{name:'Sign out on this device'}).click();await expect(sibling.getByRole('button',{name:'Try the example deck'})).toBeVisible();
     await nav(page,'Settings');await account(page).getByLabel('Email',{exact:true}).fill(email);await account(page).getByRole('button',{name:'Reset password',exact:true}).click();

@@ -1,6 +1,35 @@
 # Validation record and release checklist
 
-The current backend production audit includes 95 passing unit tests, five passing isolated Supabase integration workflows, fresh SQL bootstrap verification and a production subpath/configuration gate. Coverage includes races, dependency blocking, migration confirmation, bookmark removal, bounded session/response waits and replay after a lost bulk-upload acknowledgement. See [current readiness results](production-readiness.md); the records below describe earlier milestones.
+## Language import pre-push audit — 29 November 2026
+
+Reviewed local changes on `feature/learning-categories`, including Excel/CSV import, optional vocabulary columns, storage, backups, sync, browser behavior and release artifacts. No commit, push, publication or hosted database access was performed. The existing local documentation edit recording the user's hosted migration outcome was preserved. This audit needs no additional SQL migration beyond the existing learning-categories migration.
+
+| Finding | Resolution |
+| --- | --- |
+| Excel parsing could block the main thread; compressed file size did not bound expansion | Read in a local worker, terminate stalled parsing after 30 seconds, and reject oversized archives/worksheet output. Tests cover an invalid workbook, blank optional cells, Unicode, numbers, booleans, expanded archive rejection and a stalled worker. See [import limits](csv-formats.md). |
+| Large closed sets built every material row, including optional language details | Render material on demand in batches of 50; search scans the entire set. Actual browser checks import 2,500 synthetic cards, reveal more results and find the final card on a 320px screen. Screenshots were inspected. |
+| Matching cloud acknowledgements and download echoes rewrote unchanged records and incremented local session revisions | Retain the already committed local row for its matching acknowledgement and skip an already installed server version when no local write is pending. Regression verifies no item/session updates or revision changes; newer-edit and canonical-remapping regressions remain passing. |
+| WebKit's static example-file download failed offline despite a cached file | Fetch the example through the service worker, then download a local Blob with a UTF-8 BOM. All three production-subpath browser checks stop their server before importing Excel and downloading an example. |
+| A missing optional metadata column named `constructor` exported an inherited JavaScript value | Export only owned row properties, using an empty cell for absent metadata. A mixed-import regression verifies the source value and blank survive export/reimport. |
+| Account automation could submit a backup while its input was still disabled by a preceding download | Wait for the actual restore input to become enabled before submitting. The affected WebKit journey passed on rerun. Release-browser output is also isolated from other test reports. |
+
+| Final local verification | Result |
+| --- | --- |
+| Clean lockfile install, TypeScript, ESLint and production/PWA build | Passed |
+| Unit suite | 112 passed; eight opt-in backend cases exercised separately |
+| Actual isolated Supabase/PostgreSQL suite | Eight passed, including ownership/RLS, score validation, retry/deduplication, HSK metadata and all ECMAScript trim characters |
+| Full-size language transfer | 2,500 synthetic cards imported, uploaded, downloaded to a fresh local account cache, backed up and deduplicated on reimport; no private dataset used |
+| Standard browser suite | 45 passed on mobile Chromium, desktop Chromium and Windows WebKit; six account cases exercised separately |
+| Authenticated browser workflows | All six passed across focused runs: registration, guest merge, two-device sync, offline replay, account isolation, password recovery, deletion and bulk timeout/recovery |
+| Production release gate | Four invalid configurations rejected; Pages subpath build and privileged-credential scan passed; three offline workbook/example browser checks passed |
+| Fresh SQL bootstrap | Ten security checks passed in a disposable local PostgreSQL database; replay safely rejected; generated SQL matches the tracked bootstrap |
+| Production dependency audit | Zero known runtime advisories; the three previously recorded moderate development-tool advisories remain |
+
+The initial parallel runs exposed a shared Playwright artifact-directory collision and contention in the large fake-IndexedDB test. Reports were isolated and the relevant checks rerun; the final large backend run completed successfully without competing browser jobs. These timings are local test evidence, not a hosted or physical-iPhone performance guarantee. GitHub CI must still pass on the pushed revision. Live hosted acceptance, email delivery and the physical iPhone/Safari/PWA release gates below remain separate; no native iOS build or device run is claimed.
+
+## Earlier validation records
+
+The earlier backend production audit includes 95 passing unit tests, five passing isolated Supabase integration workflows, fresh SQL bootstrap verification and a production subpath/configuration gate. Coverage includes races, dependency blocking, migration confirmation, bookmark removal, bounded session/response waits and replay after a lost bulk-upload acknowledgement. See [readiness results](production-readiness.md); the records below describe earlier milestones.
 
 The sync-recovery revision passed 30 browser checks across focused runs: 21 study/PWA checks, three real-CSV checks, three account journeys and three dedicated full-size restore/timeout/download checks. Each workflow runs on mobile Chromium, desktop Chromium and Windows WebKit. The added browser checks require actual transfer of all 336 questions into a fresh context, not an initial zero-pending status. Type checking, ESLint and production builds passed. Hosted 336-item upload/download is confirmed by the user's normal/private-window check; manual hosted offline testing was deferred at the user's request. Physical iPhone acceptance remains outstanding.
 
