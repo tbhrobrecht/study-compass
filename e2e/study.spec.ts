@@ -54,16 +54,21 @@ test('imports both legacy CSV types with validation, duplicates and export', asy
   await page.getByLabel('Destination deck').selectOption({ label: 'Microeconomics / Week 1' });
   const upload = page.getByLabel('Choose CSV file');
   const csv = Buffer.from('term,definition,formula\nElasticity,"A response,\nwith a second line.","ε = %ΔQ / %ΔP"\nElasticity,"A response,\nwith a second line.","ε = %ΔQ / %ΔP"');
+  // A preview can render before the shared persistence action releases the picker.
+  await expect(upload).toBeEnabled();
   await upload.setInputFiles({ name: 'vocabulary.csv', mimeType: 'text/csv', buffer: csv });
   await expect(page.getByText('2 rows · 1 new · 1 duplicates skipped')).toBeVisible();
   await page.getByRole('button', { name: 'Import 1 new items' }).click();
   await expect(page.getByText('Imported 1 new items. Existing progress preserved.')).toBeVisible();
+  await expect(upload).toBeEnabled();
   await upload.setInputFiles({ name: 'vocabulary.csv', mimeType: 'text/csv', buffer: csv });
   await expect(page.getByText('2 rows · 0 new · 2 duplicates skipped')).toBeVisible();
   const header = 'question,option_a,option_b,option_c,option_d,correct_answer';
+  await expect(upload).toBeEnabled();
   await upload.setInputFiles({ name: 'bad.csv', mimeType: 'text/csv', buffer: Buffer.from(`${header}\nInvalid,True,False,,,d`) });
   await expect(page.getByText(/correct answer references an empty/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Import 0 new items' })).toBeDisabled();
+  await expect(upload).toBeEnabled();
   await upload.setInputFiles({ name: 'tf.csv', mimeType: 'text/csv', buffer: Buffer.from(`${header}\nA price ceiling can cause a shortage.,True,False,,,a`) });
   await page.getByRole('button', { name: 'Import 1 new items' }).click();
   await page.getByText('View & export', { exact: true }).click();
