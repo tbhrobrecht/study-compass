@@ -4,9 +4,10 @@ import { SyncLocal } from '../src/sync/local';
 import { SyncCoordinator } from '../src/sync/coordinator';
 import { CloudError, type CloudPort } from '../src/ports/cloud';
 import { equal, keyOf, normaliseRecord, type CloudRecord, type Operation, type UploadResult } from '../src/domain/sync';
-import { contentKey, type Item } from '../src/domain/model';
-import { fixture, now } from './fixtures';
-import { emptyLibrary } from '../src/domain/model';
+import { contentKey, defaultFilter, emptyLibrary, type Item } from '../src/domain/model';
+import { card, fixture, now } from './fixtures';
+import { startSession } from '../src/domain/study';
+import { answerVocabulary, prepareVocabularyQuestion, vocabularyQuestion } from '../src/domain/vocabulary-practice';
 
 class Cloud implements CloudPort {
   rows = new Map<string, CloudRecord>(); seq = 0; fail = false;
@@ -148,6 +149,31 @@ describe('durable account synchronisation', () => {
     const a=device(); const b=device(a.cloud); await a.storage.restore(fixture()); await a.sync.sync(true);
     const source=fixture(); source.items[0].id='q2'; source.sessions[0].queue=['q2']; await b.storage.restore(source); await b.sync.sync(true);
     expect((await b.storage.load()).items.map(i=>i.id)).toEqual(expect.arrayContaining(['q1','c1'])); expect((await b.storage.load()).items).toHaveLength(2); expect((await b.storage.load()).sessions[0].queue).toEqual(['q1']);
+  });
+  it('remaps a vocabulary distractor on sync and restores the wrong guess on another device', async () => {
+    const account = device();
+    const offline = device(account.cloud);
+    const fresh = device(account.cloud);
+    const target = { ...card, id: 'hello', term: 'Bonjour', definition: 'Hello' };
+    const distractor = { ...card, id: 'thanks', term: 'Merci', definition: 'Thank you' };
+    const library = { ...emptyLibrary(), items: [target, distractor],
+      subjects: [{ id: 'fr', name: 'French', language: { targetLocale: 'fr', referenceLocale: 'en' } }],
+      decks: [{ id: target.deckId, subjectId: 'fr', lectureId: null, name: 'Greetings', createdAt: now }] };
+    await account.storage.restore(library);
+    await account.sync.sync(true);
+    const imported = { ...library, items: [target, { ...distractor, id: 'duplicate-thanks' }] };
+    await offline.storage.restore(imported);
+    const session = prepareVocabularyQuestion(startSession('cards', [target], { ...defaultFilter, category: 'languages' }, 'all-or-nothing', 'practice', now,
+      1, 0, { type: 'vocabulary-practice', direction: 'target-first' }), imported, () => 0);
+    await offline.storage.commitSession(session, null);
+    const guess = answerVocabulary(session, vocabularyQuestion(session, imported.items)!, 'b', 'wrong-vocabulary', now)!;
+    await offline.storage.commitSession(guess.next, session.revision, [guess.attempt!]);
+    await offline.sync.sync(true);
+    await fresh.sync.sync(true);
+    expect(offline.sync.getSnapshot()).toMatchObject({ phase: 'idle', pending: 0 });
+    const downloaded = await fresh.storage.load();
+    expect(downloaded.sessions[0]).toMatchObject({ vocabularyOptions: ['hello', 'thanks'], optionOrder: ['b', 'a'], selected: ['b'], answered: false });
+    expect(downloaded.attempts[0].vocabulary).toEqual({ optionId: 'thanks', firstAttempt: true });
   });
   it('requires reviewed migration choices and rejects a stale preview', async () => {
     const a=device(); await a.storage.restore(fixture()); const incoming=structuredClone(await a.storage.load()); incoming.subjects[0].name='Incoming';

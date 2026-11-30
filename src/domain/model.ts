@@ -25,6 +25,8 @@ export const LanguageSchema = z.object({ targetLocale: LocaleSchema, referenceLo
 export const ExerciseSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('translation-cards'), direction: DirectionSchema }),
   z.object({ type: z.literal('typed-translation'), direction: DirectionSchema }),
+  z.object({ type: z.literal('vocabulary-practice'), direction: z.literal('target-first') }),
+  z.object({ type: z.literal('flashcard-review'), direction: DirectionSchema }),
 ]);
 export type Exercise = z.infer<typeof ExerciseSchema>;
 export const typedAnswerLimit = 100_000;
@@ -49,6 +51,7 @@ export const AttemptSchema = z.object({
   id: Id, sessionId: Id, itemId: Id, at: Timestamp, responseMs: z.number().finite().nonnegative(),
   selected: z.array(AnswerId).max(4), score: z.number().finite().min(0).max(1),
   perfect: z.boolean(), policy: Policy, typedAnswer: z.string().max(typedAnswerLimit).optional(), recall: z.enum(['again', 'hard', 'good', 'easy']).nullable(),
+  vocabulary: z.object({ optionId: Id, firstAttempt: z.boolean() }).optional(),
 });
 export type Attempt = z.infer<typeof AttemptSchema>;
 export const FilterSchema = z.object({ subjectId: z.string(), lectureId: z.string(), deckId: z.string(), category: CategorySchema.optional(), target: z.enum(['all', 'incorrect', 'bookmarked']) });
@@ -58,6 +61,7 @@ export const SessionSchema = z.object({
   id: Id, mode: z.enum(['quick', 'cards', 'exam']), exercise: ExerciseSchema.optional(), status: z.enum(['active', 'complete']),
   queue: z.array(Id).min(1).max(100_000), index: z.number().int().nonnegative(),
   selected: z.array(AnswerId).max(4), optionOrder: z.array(AnswerId).max(4),
+  vocabularyOptions: z.array(Id).min(1).max(4).optional(),
   revealed: z.boolean(), answered: z.boolean(), policy: Policy, filter: FilterSchema,
   startedAt: Timestamp, questionStartedAt: Timestamp, updatedAt: Timestamp, deadline: Timestamp.nullable(),
   revision: z.number().int().nonnegative(),

@@ -37,6 +37,7 @@ test('isolates categories and persists reverse typed results across a reload', a
   await page.getByLabel('Translation direction').selectOption('reference-first');
   await page.getByRole('button', { name: /^Typed translation/ }).click();
   await expect(page.locator('.question-text')).toHaveText('Hello');
+  await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
   await page.getByLabel('Your translation').fill('Bonjour');
   await page.getByRole('button', { name: 'Check answer' }).click();
   await expect(page.getByRole('heading', { name: 'Correct' })).toBeVisible();
@@ -87,7 +88,7 @@ test('plays the correct language, exposes the answer after reveal, and stops whe
   await page.screenshot({ path: test.info().outputPath('languages-mobile.png'), fullPage: true });
 });
 
-test('language study stays usable without browser speech', async ({ page }) => {
+test('language flashcards stay usable without browser speech or recall ratings', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'speechSynthesis', { value: undefined });
   });
@@ -97,8 +98,96 @@ test('language study stays usable without browser speech', async ({ page }) => {
   await page.getByRole('button', { name: /^Flashcards/ }).click();
   await expect(page.getByText('Pronunciation is unavailable in this browser.')).toBeVisible();
   await page.getByRole('button', { name: 'Reveal answer' }).click();
-  await page.getByRole('button', { name: 'Good', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Session complete' })).toBeVisible();
+  await expect(page.locator('.question-text')).toHaveText('Hello');
+  await expect(page.getByRole('button', { name: 'Good', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show prompt' }).click();
+  await expect(page.locator('.question-text')).toHaveText('Bonjour');
+});
+
+async function fillFrenchSet(page: Page) {
+  await addLanguage(page);
+  await page.getByLabel('Choose Excel or CSV file').setInputFiles({ name: 'french.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('term,definition\nMerci,Thank you\nOui,Yes\nNon,No\n') });
+  await page.getByRole('button', { name: 'Import 3 new items' }).click();
+  await expect(page.getByText('Imported 3 new items. Existing progress preserved.')).toBeVisible();
+}
+
+test('saves vocabulary guesses and option order, then prioritises the missed term', async ({ page }) => {
+  await page.goto('/');
+  await fillFrenchSet(page);
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: 'Practice Greetings' }).click();
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  await expect(nav).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'StudyCompass home' })).toHaveCount(0);
+  const options = page.getByRole('group', { name: 'Answer options' }).getByRole('button');
+  await expect(options).toHaveCount(4);
+  const heading = page.locator('.question-text');
+  const translations: Record<string, string> = { Bonjour: 'Hello', Merci: 'Thank you', Oui: 'Yes', Non: 'No' };
+  const term = await heading.innerText();
+  const order = await options.locator('.grow').allTextContents();
+  const wrong = order.find(text => text !== translations[term])!;
+  await options.filter({ has: page.getByText(wrong, { exact: true }) }).click();
+  await expect(page.getByText('Incorrect. Try another translation.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Next question' })).toHaveCount(0);
+  expect(await page.locator('.shell').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({ path: test.info().outputPath('vocabulary-practice-mobile.png'), fullPage: true });
+
+  await page.reload();
+  await expect(heading).toHaveText(term);
+  await expect(options.locator('.grow')).toHaveText(order);
+  await expect(page.getByText('Incorrect. Try another translation.')).toBeVisible();
+  const chooseCorrect = async () => options.filter({ has: page.getByText(translations[await heading.innerText()], { exact: true }) }).click();
+  await chooseCorrect();
+  await expect(page.getByText('Correct after retry', { exact: true })).toBeVisible();
+  for (let index = 1; index < 4; index++) {
+    await page.getByRole('button', { name: 'Next question' }).click();
+    await expect(page.getByText(`${index + 1} of 4`, { exact: true })).toBeVisible();
+    await chooseCorrect();
+    await expect(page.getByText('Correct on the first try', { exact: true })).toBeVisible();
+  }
+  await page.getByRole('button', { name: 'Finish practice' }).click();
+  await expect(page.getByText('3 of 4 correct on the first try')).toBeVisible();
+  await expect(page.getByText('4 eventually correct · 1 incorrect choice')).toBeVisible();
+  await expect(nav).toBeVisible();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByRole('button', { name: 'Practice Greetings' }).click();
+  await expect(heading).toHaveText(term);
+  await expect(page.getByText('1 of 1', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Save & leave' }).click();
+  await expect(nav).toBeVisible();
+});
+
+test('browses the vocabulary set freely and restores the flipped card without scoring', async ({ page }) => {
+  await page.goto('/');
+  await fillFrenchSet(page);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.getByRole('button', { name: 'Flashcards for Greetings' }).click();
+  const heading = page.locator('.question-text');
+  const first = await heading.innerText();
+  await expect(page.getByRole('button', { name: 'Previous card' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Next card' }).click();
+  await expect(heading).not.toHaveText(first);
+  await page.getByRole('button', { name: 'Previous card' }).click();
+  await expect(heading).toHaveText(first);
+  await page.getByText('All flashcards', { exact: false }).click();
+  await page.getByLabel('Search flashcards').fill('thank');
+  await page.getByRole('button', { name: 'Merci Thank you' }).click();
+  await expect(heading).toHaveText('Merci');
+  await page.getByRole('button', { name: 'Reveal answer' }).click();
+  await expect(heading).toHaveText('Thank you');
+  await page.reload();
+  await expect(heading).toHaveText('Thank you');
+  await expect(page.getByRole('button', { name: 'StudyCompass home' })).toHaveCount(0);
+  expect(await page.locator('.shell').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({ path: test.info().outputPath('vocabulary-flashcard-mobile.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Show prompt' }).click();
+  await expect(heading).toHaveText('Merci');
+  await page.getByRole('button', { name: 'Save & leave' }).click();
+  await mainNav(page, 'Progress');
+  await expect(page.getByText('Your first review will appear here.')).toBeVisible();
+  await expect(page.getByText('Flashcards', { exact: true })).toBeVisible();
 });
 
 test('uploads an HSK workbook before creating a learning set and preserves its language columns', async ({ page, context, browserName }) => {

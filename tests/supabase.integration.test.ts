@@ -13,6 +13,7 @@ import { defaultFilter, emptyLibrary, type Card } from '../src/domain/model';
 import { parseCsv } from '../src/domain/csv';
 import { createBackup, parseBackup } from '../src/domain/backup';
 import { readFileSync } from 'node:fs';
+import { answerVocabulary, prepareVocabularyQuestion, vocabularyQuestion } from '../src/domain/vocabulary-practice';
 
 // Opt-in: this suite can create/delete ONLY disposable users on the isolated
 // project. The administrative key stays in this Node test process, never Vite.
@@ -133,6 +134,35 @@ describe.skipIf(process.env.STUDYCOMPASS_SUPABASE_TEST !== '1')('real local Supa
     expect(pulled.error?.message).toBeUndefined();
     expect(pulled.data).toEqual(expect.arrayContaining(items.map(data => expect.objectContaining({ entity: 'items', data }))));
     expect(pulled.data).toEqual(expect.arrayContaining(attempts.map(data => expect.objectContaining({ entity: 'attempts', data }))));
+  });
+  it('syncs vocabulary choice history and the current flashcard face, and rejects invalid results', async () => {
+    const subject = { id: 'review-fr', name: 'French review', language: { targetLocale: 'fr', referenceLocale: 'en' } };
+    const deck = { id: 'review-deck', subjectId: subject.id, lectureId: null, name: 'Everyday French', createdAt: now };
+    const cards: Card[] = [
+      { id: 'review-hello', deckId: deck.id, createdAt: now, kind: 'card', term: 'Bonjour', definition: 'Hello', formula: '', metadata: {} },
+      { id: 'review-thanks', deckId: deck.id, createdAt: now, kind: 'card', term: 'Merci', definition: 'Thank you', formula: '', metadata: {} },
+    ];
+    const source = { ...emptyLibrary(), subjects: [subject], decks: [deck], items: cards };
+    const filter = { ...defaultFilter, category: 'languages' as const, deckId: deck.id };
+    const practice = prepareVocabularyQuestion(startSession('cards', [cards[0]], filter, 'all-or-nothing', 'review-practice', now, 1, 0,
+      { type: 'vocabulary-practice', direction: 'target-first' }), source, () => 0);
+    const question = vocabularyQuestion(practice, cards)!;
+    const wrong = answerVocabulary(practice, question, 'b', 'review-wrong', now)!;
+    const right = answerVocabulary(wrong.next, question, 'a', 'review-right', now)!;
+    const flashcards = { ...startSession('cards', cards, filter, 'all-or-nothing', 'review-flashcards', now, 2, 0,
+      { type: 'flashcard-review', direction: 'target-first' }), index: 1, revealed: true };
+    const sessions = [right.next, flashcards].map(s => normaliseRecord('sessions', s));
+    const attempts = [wrong.attempt!, right.attempt!];
+    const uploaded = await a.rpc('study_sync_push', { p_operations: [op('subjects', subject.id, subject), op('decks', deck.id, deck),
+      ...cards.map(c => op('items', c.id, c)), ...sessions.map(s => op('sessions', s.id, s)), ...attempts.map(guess => op('attempts', guess.id, guess))] });
+    expect(uploaded.error?.message).toBeUndefined();
+    const pulled = await a.rpc('study_sync_pull', { p_after: 0, p_limit: 200 });
+    expect(pulled.error?.message).toBeUndefined();
+    expect(pulled.data).toEqual(expect.arrayContaining([...sessions, ...attempts].map(data => expect.objectContaining({ id: data.id, data }))));
+    const forged = { ...wrong.attempt, id: 'review-forged', score: 1, perfect: true };
+    expect((await a.rpc('study_sync_push', { p_operations: [op('attempts', forged.id, forged)] })).error?.message).toMatch(/score/i);
+    const passive = { ...right.attempt, id: 'review-passive', sessionId: flashcards.id };
+    expect((await a.rpc('study_sync_push', { p_operations: [op('attempts', passive.id, passive)] })).error?.message).toMatch(/unexpected vocabulary attempt/i);
   });
   it('uploads 2500 synthetic language cards and restores their metadata on a fresh device', async () => {
     const bulkEmail = `hsk-bulk-${email}`;
