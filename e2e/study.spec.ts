@@ -3,7 +3,11 @@ import { offlineHost } from './offline-host';
 
 async function example(page: Page, url = '/') {
   await page.goto(url);
-  // The offline-ready banner can move the hero while the browser installs its worker.
+  // A late offline-ready banner can move a pointer target between mouse-down
+  // and mouse-up, even after Playwright's pre-click stability check succeeds.
+  const offlineReady = page.getByRole('status').filter({ hasText: 'StudyCompass is ready for offline use.' });
+  await expect(offlineReady).toBeVisible();
+  await offlineReady.getByRole('button', { name: 'Dismiss', exact: true }).click();
   await page.getByRole('button', { name: 'Try the example deck' }).press('Enter');
   await expect(page.getByRole('button', { name: 'Start Quick Practice' })).toBeEnabled();
 }
