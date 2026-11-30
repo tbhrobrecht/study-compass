@@ -47,15 +47,7 @@ export class SyncLocal {
     await this.db.items.put(record.data as Item);
     await this.db.items.delete(oldId);
     await this.db.syncOutbox.delete(keyOf('items', oldId));
-    for (const session of await this.db.sessions.toArray()) if (session.queue.includes(oldId)) {
-      await this.db.sessions.put({ ...session, queue: session.queue.map(id => id === oldId ? record.id : id), revision: session.revision + 1 });
-      await this.storage.queue('sessions', [session.id]);
-    }
-    for (const attempt of await this.db.attempts.where('itemId').equals(oldId).toArray()) {
-      if (await this.db.syncVersions.get(keyOf('attempts', attempt.id))) throw new Error('Cannot remap an already-synchronised attempt.');
-      await this.db.attempts.put({ ...attempt, itemId: record.id });
-      await this.storage.queue('attempts', [attempt.id]);
-    }
+    await this.remapItemReferences(oldId, record.id);
     const bookmark = await this.db.bookmarks.get(oldId);
     const bookmarkOperation = await this.db.syncOutbox.get(keyOf('bookmarks', oldId));
     if (bookmark) {
@@ -67,6 +59,23 @@ export class SyncLocal {
       // under the canonical ID too, including an explicit conflict if needed.
       await this.db.bookmarks.delete(record.id);
       await this.storage.queue('bookmarks', [record.id]);
+    }
+  }
+  private async remapItemReferences(oldId: string, newId: string, collision = false) {
+    const resolveItem = (id: string) => id === oldId ? newId : id;
+    for (const session of await this.db.sessions.toArray()) if (session.queue.includes(oldId) || session.vocabularyOptions?.includes(oldId)) {
+      if (collision && await this.db.syncVersions.get(keyOf('sessions', session.id))) throw new Error('Export a backup before resolving a material collision used in synced sessions.');
+      const next = { ...session, queue: session.queue.map(resolveItem), revision: session.revision + 1 };
+      if (session.vocabularyOptions) next.vocabularyOptions = session.vocabularyOptions.map(resolveItem);
+      await this.db.sessions.put(next);
+      await this.storage.queue('sessions', [session.id]);
+    }
+    for (const attempt of await this.db.attempts.where('itemId').equals(oldId).or('vocabulary.optionId').equals(oldId).toArray()) {
+      if (await this.db.syncVersions.get(keyOf('attempts', attempt.id))) throw new Error('Synced history cannot be rewritten. Export a backup before resolving this collision.');
+      const next = { ...attempt, itemId: resolveItem(attempt.itemId) };
+      if (attempt.vocabulary) next.vocabulary = { ...attempt.vocabulary, optionId: resolveItem(attempt.vocabulary.optionId) };
+      await this.db.attempts.put(next);
+      await this.storage.queue('attempts', [attempt.id]);
     }
   }
   private async putRemote(record: CloudRecord) {
@@ -146,10 +155,12 @@ export class SyncLocal {
       if ('lectureId' in row && row.lectureId && !exists('lectures', row.lectureId)) return false;
       if ('deckId' in row && !exists('decks', row.deckId)) return false;
       if ('queue' in row && row.queue.some(id => !exists('items', id))) return false;
+      if ('vocabularyOptions' in row && row.vocabularyOptions?.some(id => !exists('items', id))) return false;
       if (op.entity === 'bookmarks' && !exists('items', op.id)) return false;
       if ('sessionId' in row) {
         const session = versions.get(keyOf('sessions', row.sessionId)) as Session | undefined;
         if (!exists('items', row.itemId) || !session?.queue.includes(row.itemId) || session.policy !== row.policy) return false;
+        if (row.vocabulary && !exists('items', row.vocabulary.optionId)) return false;
       }
       return true;
     });
@@ -196,15 +207,7 @@ export class SyncLocal {
         await this.db.table(conflict.entity).put({ ...conflict.local, id });
         await this.storage.queue(conflict.entity, [id]);
         if (conflict.entity === 'items') {
-          for (const session of await this.db.sessions.toArray()) if (session.queue.includes(conflict.id)) {
-            if (await this.db.syncVersions.get(keyOf('sessions', session.id))) throw new Error('Export a backup before resolving a material collision used in synced sessions.');
-            await this.db.sessions.put({ ...session, queue: session.queue.map(q => q === conflict.id ? id : q), revision: session.revision + 1 });
-            await this.storage.queue('sessions', [session.id]);
-          }
-          for (const attempt of await this.db.attempts.where('itemId').equals(conflict.id).toArray()) {
-            if (await this.db.syncVersions.get(keyOf('attempts', attempt.id))) throw new Error('Synced history cannot be rewritten. Export a backup before resolving this collision.');
-            await this.db.attempts.put({ ...attempt, itemId: id }); await this.storage.queue('attempts', [attempt.id]);
-          }
+          await this.remapItemReferences(conflict.id, id, true);
           const bookmark = await this.db.bookmarks.get(conflict.id);
           if (bookmark) { await this.db.bookmarks.delete(conflict.id); await this.db.bookmarks.put({ ...bookmark, id }); await this.storage.queue('bookmarks', [id]); }
         }

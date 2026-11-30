@@ -5,6 +5,7 @@ import { assertLocalAccountBuild } from '../tests/support/build-target';
 import { createBackup } from '../src/domain/backup';
 import { emptyLibrary } from '../src/domain/model';
 import { fixture } from '../tests/fixtures';
+import { parseCsv } from '../src/domain/csv';
 
 test.skip(process.env.STUDYCOMPASS_SUPABASE_TEST !== '1', 'Opt-in isolated local Supabase browser tests');
 const nav=async(page:Page,name:string)=>page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name,exact:true}).click();
@@ -74,6 +75,48 @@ test('registration, explicit guest merge, two devices, offline replay, persisten
     // Recover the ID even if an assertion failed immediately after registration.
     if(!ids.length){const signed=await publicClient.auth.signInWithPassword({email,password});if(signed.data.user)ids.push(signed.data.user.id);}
     for(const id of ids)await admin.auth.admin.deleteUser(id);
+  }
+});
+
+test('keeps sending vocabulary progress while the sync controls are hidden', async ({ page }) => {
+  test.setTimeout(90_000);
+  const { admin } = await localBackend(page);
+  const suffix = crypto.randomUUID();
+  const email = `vocabulary-${suffix}@example.test`;
+  const password = `Test-${suffix}-Aa1!`;
+  const created = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+  expect(created.error).toBeNull();
+  const id = created.data.user!.id;
+  try {
+    await page.goto('/');
+    await login(page, email, password);
+    await nav(page, 'Settings');
+    const at = new Date().toISOString();
+    const deckId = 'french-basics';
+    const material = { ...emptyLibrary(), subjects: [{ id: 'french', name: 'French', language: { targetLocale: 'fr', referenceLocale: 'en' } }],
+      decks: [{ id: deckId, name: 'Basics', subjectId: 'french', lectureId: null, createdAt: at }],
+      items: parseCsv('term,definition\nBonjour,Hello\nMerci,Thank you\n').rows.map((row, index) => ({ ...row, deckId, id: `vocabulary-${index}`, createdAt: at })) };
+    await page.getByLabel('Choose backup to restore').setInputFiles({ name: 'vocabulary.json', mimeType: 'application/json', buffer: Buffer.from(createBackup(material, at)) });
+    await page.getByRole('dialog', { name: 'Review library merge' }).getByRole('button', { name: 'Confirm merge' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByLabel('Account sync status')).toContainText('Up to date · 0 pending');
+    await nav(page, 'Library');
+    await page.getByRole('button', { name: 'Languages', exact: true }).click();
+    await page.getByRole('button', { name: 'Practice Basics' }).click();
+    await expect(page.getByRole('button', { name: 'Sync now' })).toBeHidden();
+    const wrong = await page.locator('.question-text').innerText() === 'Bonjour' ? 'Thank you' : 'Hello';
+    await page.getByRole('group', { name: 'Answer options' }).getByText(wrong, { exact: true }).click();
+    await expect(page.getByText('Incorrect. Try another translation.')).toBeVisible();
+    await expect.poll(async () => {
+      const { data, error } = await admin.from('study_attempts').select('data').eq('owner_id', id);
+      if (error) throw error;
+      return data.map(row => row.data);
+    }, { timeout: 30_000 }).toMatchObject([{ perfect: false, vocabulary: { firstAttempt: true } }]);
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeHidden();
+    await page.getByRole('button', { name: 'Save & leave' }).click();
+    await expect(page.getByRole('button', { name: 'Sync now' })).toBeVisible();
+  } finally {
+    expect((await admin.auth.admin.deleteUser(id)).error).toBeNull();
   }
 });
 

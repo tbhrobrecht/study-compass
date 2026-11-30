@@ -2,6 +2,7 @@ import { type Attempt, type Exercise, type Category, type Filter, type Item, typ
 import { optionOrder, shuffled } from './assessment';
 import { groupsIn } from './categories';
 import { exercises, exerciseFor, type ExerciseId } from './exercises';
+import { scoredAttempts } from './vocabulary-practice';
 
 export function latestAttempts(attempts: readonly Attempt[]): Map<string, Attempt> {
   const latest = new Map<string, Attempt>();
@@ -11,7 +12,7 @@ export function latestAttempts(attempts: readonly Attempt[]): Map<string, Attemp
 export function selectItems(library: Library, filter: Filter, kind?: Item['kind']): Item[] {
   const groups = filter.category ? new Set(groupsIn(library, filter.category).map(group => group.id)) : undefined;
   const decks = new Set(library.decks.filter(d => (!groups || groups.has(d.subjectId)) && (!filter.subjectId || d.subjectId === filter.subjectId) && (!filter.lectureId || d.lectureId === filter.lectureId) && (!filter.deckId || d.id === filter.deckId)).map(d => d.id));
-  const latest = latestAttempts(library.attempts);
+  const latest = filter.target === 'incorrect' ? latestAttempts(scoredAttempts(library.attempts)) : new Map();
   const bookmarked = new Set(library.bookmarks.map(b => b.id));
   return library.items.filter(i => decks.has(i.deckId) && (!kind || i.kind === kind) &&
     (filter.target !== 'incorrect' || (latest.has(i.id) && !latest.get(i.id)!.perfect)) &&
@@ -20,7 +21,10 @@ export function selectItems(library: Library, filter: Filter, kind?: Item['kind'
 export function selectExerciseItems(library: Library, filter: Filter, category: Category, exercise: ExerciseId): Item[] {
   const definition = exercises[exercise];
   if (!definition.categories.includes(category)) return [];
-  return selectItems(library, { ...filter, category }, definition.itemKind);
+  const target = exercise === 'flashcard-review' ? 'all' : filter.target;
+  const source = exercise === 'vocabulary-practice' && target === 'incorrect'
+    ? { ...library, attempts: library.attempts.filter(a => a.vocabulary) } : library;
+  return selectItems(source, { ...filter, category, target }, definition.itemKind);
 }
 
 export function startSession(mode: Session['mode'], items: Item[], filter: Filter, policy: Session['policy'], id: string, now: string, count = items.length, minutes = 0, exercise?: Exercise): Session {
@@ -28,13 +32,15 @@ export function startSession(mode: Session['mode'], items: Item[], filter: Filte
   const definition = exerciseFor({ mode, exercise });
   if (mode !== definition.mode || items.some(item => item.kind !== definition.itemKind)
     || (exercise && (!filter.category || !definition.categories.includes(filter.category)))) throw new Error('Study material does not match this exercise.');
-  const queue = shuffled(items).slice(0, mode === 'exam' ? Math.max(1, Math.min(count, items.length)) : items.length);
+  const queue = definition.interaction === 'vocabulary' || definition.interaction === 'browse' ? items
+    : shuffled(items).slice(0, mode === 'exam' ? Math.max(1, Math.min(count, items.length)) : items.length);
   return { id, mode, ...(exercise && { exercise }), status: 'active', queue: queue.map(i => i.id), index: 0, selected: [],
     optionOrder: queue[0].kind === 'mcq' ? optionOrder(queue[0]) : [], revealed: false, answered: false,
     policy, filter: { ...filter }, startedAt: now, questionStartedAt: now, updatedAt: now,
     deadline: mode === 'exam' && minutes > 0 ? new Date(Date.parse(now) + minutes * 60_000).toISOString() : null, revision: 0 };
 }
 export function nextQuestion(session: Session, items: readonly Item[], now: string): Session {
+  if (session.exercise?.type === 'vocabulary-practice' && !session.answered) throw new Error('Choose the correct translation to continue.');
   let queue = [...session.queue];
   let index = session.index + 1;
   let status = session.status;
@@ -43,12 +49,14 @@ export function nextQuestion(session: Session, items: readonly Item[], now: stri
     else { status = 'complete'; index = queue.length; }
   }
   const item = items.find(i => i.id === queue[index]);
-  return { ...session, queue, index, status, selected: [], optionOrder: item?.kind === 'mcq' ? optionOrder(item) : [],
+  const next = { ...session, queue, index, status, selected: [], optionOrder: item?.kind === 'mcq' ? optionOrder(item) : [],
     answered: false, revealed: false, questionStartedAt: now, updatedAt: now, revision: session.revision + 1 };
+  delete next.vocabularyOptions;
+  return next;
 }
 export function statistics(items: readonly Item[], attempts: readonly Attempt[]) {
   const ids = new Set(items.map(i => i.id));
-  const relevant = attempts.filter(a => ids.has(a.itemId));
+  const relevant = scoredAttempts(attempts.filter(a => ids.has(a.itemId)));
   const latest = latestAttempts(relevant);
   return { total: items.length, reviewed: latest.size, attempts: relevant.length,
     accuracy: relevant.length ? relevant.filter(a => a.perfect).length / relevant.length : null,

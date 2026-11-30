@@ -31,8 +31,15 @@ export function mergeLibraries(current: Library, source: Library, choices: Merge
     result.items.push(item); added++;
   }
   incoming.items = [];
-  for (const session of incoming.sessions) session.queue = session.queue.map(id => itemAliases.get(id) ?? id);
-  for (const attempt of incoming.attempts) attempt.itemId = itemAliases.get(attempt.itemId) ?? attempt.itemId;
+  const resolveItem = (id: string) => itemAliases.get(id) ?? id;
+  for (const session of incoming.sessions) {
+    session.queue = session.queue.map(resolveItem);
+    if (session.vocabularyOptions) session.vocabularyOptions = session.vocabularyOptions.map(resolveItem);
+  }
+  for (const attempt of incoming.attempts) {
+    attempt.itemId = resolveItem(attempt.itemId);
+    if (attempt.vocabulary) attempt.vocabulary.optionId = resolveItem(attempt.vocabulary.optionId);
+  }
   for (const bookmark of incoming.bookmarks) bookmark.id = itemAliases.get(bookmark.id) ?? bookmark.id;
   for (const entity of tables.filter(t => t !== 'items' && t !== 'attempts')) {
     for (const row of incoming[entity]) {

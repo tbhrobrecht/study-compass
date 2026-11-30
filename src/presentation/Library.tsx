@@ -14,7 +14,7 @@ import { DeckDetails } from './DeckDetails';
 export type Run = (action: () => Promise<void>) => Promise<void>;
 type Editor = { kind: 'subject' | 'lecture' | 'deck'; id: string; name: string; subjectId: string; lectureId: string; targetLocale: string; referenceLocale: string };
 
-export function Library({ library, category, storage, device, run, busy, notify }: { library: LibraryData; category: Category; storage: StudyStorage; device: Device; run: Run; busy: boolean; notify: (text: string) => void }) {
+export function Library({ library, category, storage, device, run, busy, notify, onStudy }: { library: LibraryData; category: Category; storage: StudyStorage; device: Device; run: Run; busy: boolean; notify: (text: string) => void; onStudy: (id: 'vocabulary-practice' | 'flashcard-review', deckId: string) => void }) {
   const groups = groupsIn(library, category);
   const groupLabel = categories[category].group;
   const labels = { subject: groupLabel, lecture: 'topic', deck: 'learning set' };
@@ -83,9 +83,14 @@ export function Library({ library, category, storage, device, run, busy, notify 
           {library.decks.filter(d => d.subjectId === subject.id).map(deck => {
             const items = library.items.filter(i => i.deckId === deck.id);
             const stats = statistics(items, library.attempts);
-            return <div className="deck-row" key={deck.id}><div className="deck-symbol" aria-hidden="true"><IonIcon icon={layersOutline} /></div><div className="grow"><h3>{deck.name}</h3><p className="meta">{library.lectures.find(l => l.id === deck.lectureId)?.name ?? 'No topic'} · {items.filter(i => i.kind === 'mcq').length} questions · {items.filter(i => i.kind === 'card').length} cards</p><p className="meta">{stats.reviewed} reviewed{stats.accuracy !== null ? ` · ${Math.round(stats.accuracy * 100)}% exact recall` : ''}</p></div>
+            const cards = items.filter(i => i.kind === 'card').length;
+            return <div className="deck-row" key={deck.id}><div className="deck-symbol" aria-hidden="true"><IonIcon icon={layersOutline} /></div><div className="grow"><h3>{deck.name}</h3><p className="meta">{library.lectures.find(l => l.id === deck.lectureId)?.name ?? 'No topic'} · {items.length - cards} questions · {cards} cards</p><p className="meta">{stats.reviewed} reviewed{stats.accuracy !== null ? ` · ${Math.round(stats.accuracy * 100)}% ${category === 'languages' ? 'accuracy' : 'exact recall'}` : ''}</p></div>
               <button className="text-button" onClick={() => { setEditor(null); setMaterialDeck(deck); }} aria-label={`Add material to ${deck.name}`}>Add material</button>
               <button className="text-button" onClick={() => openStructure('deck', deck)} aria-label={`Edit learning set ${deck.name}`}>Edit</button>
+              {category === 'languages' && cards > 0 && <div className="button-row deck-study-actions">
+                <button className="primary" disabled={busy} aria-label={`Practice ${deck.name}`} onClick={() => onStudy('vocabulary-practice', deck.id)}>Practice</button>
+                <button disabled={busy} aria-label={`Flashcards for ${deck.name}`} onClick={() => onStudy('flashcard-review', deck.id)}>Flashcards</button>
+              </div>}
               <DeckDetails deck={deck} items={items} device={device} run={run} />
             </div>;
           })}
