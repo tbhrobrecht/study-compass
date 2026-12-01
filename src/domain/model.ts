@@ -30,6 +30,7 @@ export const ExerciseSchema = z.discriminatedUnion('type', [
 ]);
 export type Exercise = z.infer<typeof ExerciseSchema>;
 export const typedAnswerLimit = 100_000;
+export const vocabularyExampleLimit = 180;
 export const SubjectSchema = z.object({ id: Id, name: Text, language: LanguageSchema.optional() });
 export const LectureSchema = z.object({ id: Id, subjectId: Id, name: Text });
 export const DeckSchema = z.object({ id: Id, subjectId: Id, lectureId: Id.nullable(), name: Text, createdAt: Timestamp });
@@ -51,7 +52,9 @@ export const AttemptSchema = z.object({
   id: Id, sessionId: Id, itemId: Id, at: Timestamp, responseMs: z.number().finite().nonnegative(),
   selected: z.array(AnswerId).max(4), score: z.number().finite().min(0).max(1),
   perfect: z.boolean(), policy: Policy, typedAnswer: z.string().max(typedAnswerLimit).optional(), recall: z.enum(['again', 'hard', 'good', 'easy']).nullable(),
-  vocabulary: z.object({ optionId: Id, firstAttempt: z.boolean() }).optional(),
+  vocabulary: z.object({ optionId: Id, firstAttempt: z.boolean(),
+    hints: z.object({ used: z.number().int().min(0).max(4), limit: z.number().int().min(1).max(4) }).optional(),
+  }).optional(),
 });
 export type Attempt = z.infer<typeof AttemptSchema>;
 export const FilterSchema = z.object({ subjectId: z.string(), lectureId: z.string(), deckId: z.string(), category: CategorySchema.optional(), target: z.enum(['all', 'incorrect', 'bookmarked']) });
@@ -62,6 +65,7 @@ export const SessionSchema = z.object({
   queue: z.array(Id).min(1).max(100_000), index: z.number().int().nonnegative(),
   selected: z.array(AnswerId).max(4), optionOrder: z.array(AnswerId).max(4),
   vocabularyOptions: z.array(Id).min(1).max(4).optional(),
+  vocabularyHints: z.object({ example: z.string().min(1).max(vocabularyExampleLimit).optional(), eliminated: z.array(AnswerId).max(3) }).optional(),
   revealed: z.boolean(), answered: z.boolean(), policy: Policy, filter: FilterSchema,
   startedAt: Timestamp, questionStartedAt: Timestamp, updatedAt: Timestamp, deadline: Timestamp.nullable(),
   revision: z.number().int().nonnegative(),

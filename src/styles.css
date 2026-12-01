@@ -294,7 +294,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
 .study-focus .answer-instruction { margin-bottom: 8px; }
 .study-focus .answer { min-height: 48px; }
 .study-focus .session-actions { position: static; padding: 0; }
-.choice-feedback { margin-top: 10px; font-weight: 650; font-size: .875rem; }
 .wrong-text { color: var(--error-ink); }
 .deck-study-actions { flex-basis: 100%; }
 .practice { gap: 12px; }
@@ -600,6 +599,59 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
   .flashcard-edge:hover:not(:disabled) { color: var(--primary); background: var(--surface); }
 }
 .flashcard-footer { text-align: center; }
+
+.vocabulary-session-shell {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  max-width: 816px;
+}
+.vocabulary-practice {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto minmax(0, 1fr) 56px;
+  gap: 6px;
+  min-block-size: 0;
+  max-block-size: 960px;
+}
+.vocabulary-paper {
+  padding-block-end: 0;
+  min-block-size: 0;
+}
+.vocabulary-paper .flashcard-tool.is-hinted { background: var(--accent-surface); color: var(--primary); }
+.vocabulary-scroll {
+  min-block-size: 0;
+  padding: clamp(6px, 2svh, 20px) 3px 14px;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable both-edges;
+}
+.vocabulary-scroll .flashcard-term { margin-block-end: clamp(16px, 4svh, 38px); overflow: visible; }
+.vocabulary-scroll .answer.eliminated { color: var(--muted); background: var(--soft); }
+.vocabulary-scroll .answer.eliminated .grow { text-decoration: line-through; }
+.vocabulary-example {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--accent-surface);
+  color: var(--ink);
+}
+.vocabulary-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 10px;
+  font-size: .875rem;
+  font-weight: 650;
+}
+.vocabulary-next {
+  inline-size: 52px;
+  block-size: 52px;
+  border-radius: 50%;
+  box-shadow: 0 6px 16px -8px var(--overlay);
+}
+.vocabulary-next ion-icon { font-size: 24px; }
+
 .flashcard-overview { min-block-size: 0; gap: 14px; overflow-y: auto; }
 .flashcard-overview label { margin: 0; }
 .flashcard-filters { display: flex; gap: 6px; }

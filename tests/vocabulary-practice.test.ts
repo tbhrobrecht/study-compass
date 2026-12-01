@@ -4,7 +4,7 @@ import { exerciseSettings } from '../src/domain/exercises';
 import { mergeLibraries } from '../src/domain/merge';
 import { defaultFilter, emptyLibrary, type Attempt, type Card } from '../src/domain/model';
 import { nextQuestion, selectExerciseItems, startSession, statistics } from '../src/domain/study';
-import { answerVocabulary, prepareVocabularyQuestion, vocabularyOptions, vocabularyQuestion, vocabularyQueue, vocabularyResults, vocabularySchedule } from '../src/domain/vocabulary-practice';
+import { answerVocabulary, nextVocabularyHint, prepareVocabularyQuestion, vocabularyExample, vocabularyOptions, vocabularyQuestion, vocabularyQueue, vocabularyResults, vocabularySchedule } from '../src/domain/vocabulary-practice';
 import { DexieStorage, StudyDatabase } from '../src/storage/dexie';
 import { card, now } from './fixtures';
 
@@ -71,11 +71,102 @@ describe('vocabulary practice', () => {
       expect(vocabularyResults(loaded.attempts)).toMatchObject({ correct: 0, resolved: 1, wrong: 1 });
       expect(statistics(data.items, loaded.attempts)).toMatchObject({ accuracy: 0, reviewed: 1, attempts: 1, incorrect: 1 });
       const backup = createBackup(loaded, now);
-      expect(JSON.parse(backup).version).toBe(3);
+      expect(JSON.parse(backup).version).toBe(4);
       expect(parseBackup(backup)).toEqual(loaded);
       expect(() => parseBackup(backup.replace('"optionId": "merci"', '"optionId": "missing"'))).toThrow(/vocabulary attempt/);
       expect((await storage.db.syncOutbox.get('attempts:right'))?.data).toMatchObject({ vocabulary: { firstAttempt: false, optionId: 'bonjour' } });
+      expect(right.attempt).toMatchObject({ perfect: false, score: 0 });
+      expect(vocabularyResults([right.attempt!]).resolved).toBe(1);
     } finally { await storage.db.delete(); }
+  });
+
+  it('uses a target-language example only when it contains the prompt and omits the answer', () => {
+    const data = library();
+    const question = vocabularyQuestion(prepareVocabularyQuestion(practice(), data), data.items)!;
+    const example = (value: string) => vocabularyExample({ ...question, metadata: { 'example_sentence': value, 'sentence translation': 'Hello there!' } });
+    expect(example('Bonjour, comment allez-vous ?')).toBe('Bonjour, comment allez-vous ?');
+    expect(example('Bonjour means “HÉLLO.”')).toBeUndefined();
+    expect(example('Bonjour and good days!')).toBeUndefined();
+    expect(example('Bonsoir, comment allez-vous ?')).toBeUndefined();
+    expect(example('Bonjour !')).toBeUndefined();
+    const hanzi = { ...question, question: '咖啡', options: [{ id: 'a' as const, text: 'coffee' }], metadata: { 'Example Sentence': '我每天喝咖啡。' } };
+    expect(vocabularyExample(hanzi)).toBe('我每天喝咖啡。');
+  });
+
+  it.each([2, 3, 4])('eliminates up to every wrong choice with %i choices and awards proportional credit', count => {
+    const data = library();
+    data.items = data.items.slice(0, count);
+    let session = prepareVocabularyQuestion(practice(), data, () => 0);
+    const question = vocabularyQuestion(session, data.items)!;
+    expect(answerVocabulary(session, question, 'a', 'independent', now)?.attempt).toMatchObject({ score: 1, perfect: true });
+    for (let used = 1; used < count; used++) {
+      const vocabularyHints = nextVocabularyHint(session, question)!;
+      const eliminated = vocabularyHints.eliminated.at(-1)!;
+      expect(vocabularyHints.eliminated).toHaveLength(used);
+      expect(eliminated).not.toBe('a');
+      session = { ...session, vocabularyHints };
+      expect(answerVocabulary(session, question, eliminated, 'invalid', now)).toBeUndefined();
+      expect(answerVocabulary(session, question, 'a', 'assisted', now)?.attempt).toMatchObject({
+        perfect: false, score: (count - 1 - used) / (count - 1), vocabulary: { hints: { used, limit: count - 1 } },
+      });
+    }
+    expect(nextVocabularyHint(session, question)).toBeUndefined();
+  });
+
+  it('keeps assistance sticky through persistence, backup and conflicting first attempts', async () => {
+    const data = library();
+    data.items[0] = { ...bonjour, metadata: { example: 'Bonjour, comment allez-vous ?' } };
+    const session = prepareVocabularyQuestion(practice(), data, () => 0);
+    const question = vocabularyQuestion(session, data.items)!;
+    const independent = answerVocabulary(session, question, 'a', 'independent', now)!.attempt!;
+    const storage = new DexieStorage(new StudyDatabase(crypto.randomUUID()), true);
+    try {
+      await storage.restore(data);
+      await storage.commitSession(session, null);
+      const withExample = { ...session, vocabularyHints: nextVocabularyHint(session, question), revision: 1 };
+      expect(withExample.vocabularyHints).toEqual({ example: 'Bonjour, comment allez-vous ?', eliminated: [] });
+      await storage.commitSession(withExample, 0);
+      await expect(storage.commitSession({ ...session, revision: 1 }, 0)).rejects.toThrow(/another window/);
+      await expect(storage.commitSession({ ...session, revision: 2 }, 1)).rejects.toThrow(/retained/);
+      await storage.restore({ ...data, sessions: [session] });
+      const restored = parseBackup(createBackup(await storage.load(), now)).sessions[0];
+      expect(restored).toEqual(withExample);
+      const vocabularyHints = nextVocabularyHint(restored, question)!;
+      expect(vocabularyHints).toMatchObject({ example: 'Bonjour, comment allez-vous ?', eliminated: ['b'] });
+      await storage.commitSession({ ...restored, vocabularyHints, revision: 2 }, 1);
+      const saved = (await storage.load()).sessions[0];
+      const right = answerVocabulary(saved, question, 'a', 'right', now)!;
+      await expect(storage.commitSession(right.next, 2, [independent])).rejects.toThrow(/saved question/);
+      await storage.commitSession(right.next, 2, [right.attempt!]);
+      expect(nextVocabularyHint(right.next, question)).toBeUndefined();
+      expect(nextQuestion(right.next, data.items, now).vocabularyHints).toBeUndefined();
+      expect(right.attempt).toMatchObject({ score: 0.5, perfect: false, vocabulary: { hints: { used: 2, limit: 4 } } });
+      const history = [independent, ...(await storage.load()).attempts];
+      expect(vocabularyResults(history)).toMatchObject({ correct: 0, assisted: 1, resolved: 1, wrong: 0, credit: 0.5 });
+      expect(statistics(data.items, history)).toMatchObject({ accuracy: 0, average: 0.5, attempts: 1, incorrect: 1 });
+      expect(vocabularySchedule(history).get(bonjour.id)).toEqual({ due: Date.parse(now), streak: 0 });
+      const competing = answerVocabulary(session, question, 'b', 'later-incorrect', '2026-01-03T00:00:00.000Z')!.attempt!;
+      expect(vocabularyResults([independent, competing, right.attempt!]).credit).toBe(0);
+      expect(vocabularyResults([right.attempt!, independent, competing]).credit).toBe(0);
+      const fullyAssisted = { ...saved, vocabularyHints: { ...vocabularyHints, eliminated: ['b', 'c', 'd'] } } satisfies typeof saved;
+      expect(answerVocabulary(fullyAssisted, question, 'a', 'full', now)?.attempt).toMatchObject({ score: 0 });
+    } finally { await storage.db.delete(); }
+  });
+
+  it('accepts legacy results and rejects a hint that eliminates a correct or previously guessed option', () => {
+    const data = library();
+    const session = prepareVocabularyQuestion(practice(), data, () => 0);
+    const question = vocabularyQuestion(session, data.items)!;
+    const retry = answerVocabulary(session, question, 'b', 'wrong', now)!;
+    const right = answerVocabulary(retry.next, question, 'a', 'right', now)!;
+    const legacy = { ...right.attempt!, perfect: true, score: 1, vocabulary: { optionId: bonjour.id, firstAttempt: false } };
+    const backup = createBackup({ ...data, sessions: [retry.next], attempts: [legacy] }, now);
+    expect(JSON.parse(backup).version).toBe(3);
+    expect(parseBackup(backup).attempts).toEqual([legacy]);
+    expect(nextVocabularyHint(retry.next, question)?.eliminated).toEqual(['c']);
+    for (const id of ['a', 'b'] as const) {
+      expect(() => createBackup({ ...data, sessions: [{ ...retry.next, vocabularyHints: { eliminated: [id] } }] }, now)).toThrow(/invalid vocabulary hints/i);
+    }
   });
 
   it('prioritises missed over due and new vocabulary, ignores retries and spaces first-try successes', () => {

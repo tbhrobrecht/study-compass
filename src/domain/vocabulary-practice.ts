@@ -1,9 +1,41 @@
 import { evaluate, shuffled } from './assessment';
-import { AnswerId, type Attempt, type Card, type Item, type Library, type Question, type Session } from './model';
+import { AnswerId, type Attempt, type Card, type Item, type Library, type Question, type Session, vocabularyExampleLimit } from './model';
+import { vocabularyDetails } from './vocabulary';
 
 const comparable = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[\p{P}\s]+/gu, ' ').trim();
+const withoutAccents = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '');
 const meanings = (definition: string) => definition.split(/[,;/|\n(（]/)
-  .map(part => comparable(part).normalize('NFD').replace(/\p{M}/gu, '').replace(/^(?:an?|the|to) /, '')).filter(Boolean);
+  .map(part => withoutAccents(comparable(part)).replace(/^(?:an?|the|to) /, '')).filter(Boolean);
+
+const words = (text: string): string[] => text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+// These scripts often omit word boundaries. Match within a run of characters.
+const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const containsPhrase = (text: string, phrase: string) => unspaced.test(phrase)
+  ? text.replaceAll(' ', '').includes(phrase.replaceAll(' ', ''))
+  : ` ${text} `.includes(` ${phrase} `);
+
+export function vocabularyExample(question: Question) {
+  const term = words(question.question.normalize('NFKC').toLowerCase()).join(' ');
+  const answer = question.options.find(option => question.correct.includes(option.id));
+  if (!term || !answer) return;
+  const translations = meanings(answer.text);
+  const answerWords = words(withoutAccents(answer.text.normalize('NFKC').toLowerCase()));
+  const stems = answerWords.filter(word => word.length >= 3 || unspaced.test(word));
+  const answerPhrases = translations.map(translation => words(translation).join(' '));
+  if (!answerPhrases.length || answerPhrases.some(phrase => !phrase)) return;
+  for (const detail of vocabularyDetails(question.metadata)) {
+    if (detail.label !== 'Example sentence') continue;
+    const example = detail.value.trim().replace(/\s+/gu, ' ');
+    if (example.length > vocabularyExampleLimit) continue;
+    const exampleWords = words(example.normalize('NFKC').toLowerCase());
+    const sentence = exampleWords.join(' ');
+    if (sentence.length <= term.length || !containsPhrase(sentence, term)) continue;
+    const folded = exampleWords.map(withoutAccents);
+    if (answerPhrases.some(phrase => containsPhrase(folded.join(' '), phrase))
+      || folded.some(word => answerWords.includes(word) || stems.some(stem => word.includes(stem)))) continue;
+    return example;
+  }
+}
 
 export function vocabularyOptions(card: Card, pool: readonly Card[], random = Math.random): string[] {
   const term = comparable(card.term);
@@ -43,18 +75,47 @@ export function vocabularyQuestion(session: Session, items: readonly Item[]): Qu
     options: optionCards.map((option, index) => ({ id: AnswerId.options[index], text: option.definition })) };
 }
 
+export function nextVocabularyHint(session: Session, question: Question): Session['vocabularyHints'] {
+  if (session.exercise?.type !== 'vocabulary-practice' || session.status !== 'active'
+    || session.answered || question.options.length < 2) return;
+  const hints = session.vocabularyHints;
+  if (!hints) {
+    const example = vocabularyExample(question);
+    if (example) return { example, eliminated: [] };
+  }
+  const eliminated = hints?.eliminated ?? [];
+  const distractor = session.optionOrder.find(id => !question.correct.includes(id) && !session.selected.includes(id) && !eliminated.includes(id));
+  if (distractor) return { ...hints, eliminated: [...eliminated, distractor] };
+}
+
+export function vocabularyCredit(correct: boolean, firstAttempt: boolean, hints: NonNullable<Attempt['vocabulary']>['hints']) {
+  // Records written before hints keep their historical score and exactness.
+  if (!hints) return { score: Number(correct), perfect: correct };
+  return { score: correct && firstAttempt ? (hints.limit - hints.used) / hints.limit : 0,
+    perfect: correct && firstAttempt && hints.used === 0 };
+}
+
+export function vocabularyHintUsage(session: Session) {
+  const context = Number(!!session.vocabularyHints?.example);
+  return { used: (session.vocabularyHints?.eliminated.length ?? 0) + context,
+    limit: (session.vocabularyOptions?.length ?? 1) - 1 + context };
+}
+
 export function answerVocabulary(session: Session, question: Question, selected: AnswerId, id: string, now: string) {
-  if (session.exercise?.type !== 'vocabulary-practice' || session.status !== 'active' || session.answered || session.selected.includes(selected)) return;
+  if (session.exercise?.type !== 'vocabulary-practice' || session.status !== 'active' || session.answered
+    || session.selected.includes(selected) || session.vocabularyHints?.eliminated.includes(selected)) return;
   const optionId = session.vocabularyOptions?.[AnswerId.options.indexOf(selected)];
   if (!optionId) return;
   const scorable = question.options.length > 1;
   const result = scorable ? evaluate(question, [selected], 'all-or-nothing') : undefined;
+  const firstAttempt = !session.selected.length;
+  const hints = vocabularyHintUsage(session);
   const next: Session = { ...session, selected: [...session.selected, selected], answered: optionId === question.id,
     updatedAt: now, revision: session.revision + 1 };
   const attempt: Attempt | undefined = result && { id, sessionId: session.id, itemId: question.id, at: now,
     responseMs: Math.max(0, Date.parse(now) - Date.parse(session.questionStartedAt)), selected: result.selected,
-    score: result.score, perfect: result.perfect, policy: session.policy, recall: null,
-    vocabulary: { optionId, firstAttempt: !session.selected.length } };
+    ...vocabularyCredit(result.perfect, firstAttempt, hints), policy: session.policy, recall: null,
+    vocabulary: { optionId, firstAttempt, hints } };
   return { next, attempt };
 }
 
@@ -62,22 +123,38 @@ const roundKey = (attempt: Attempt) => JSON.stringify([attempt.sessionId, attemp
 const byTime = (a: Attempt, b: Attempt) => Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id);
 
 export function scoredAttempts(attempts: readonly Attempt[]): Attempt[] {
-  const first = new Map<string, Attempt>();
+  const rounds = new Map<string, { earliest: Attempt; lowest: Attempt; assisted: boolean }>();
   for (const attempt of attempts) {
     if (!attempt.vocabulary?.firstAttempt) continue;
     const key = roundKey(attempt);
-    const previous = first.get(key);
-    if (!previous || byTime(attempt, previous) < 0) first.set(key, attempt);
+    const round = rounds.get(key);
+    // A round continued offline on two devices still contributes at most one
+    // first attempt. If either branch used a hint, keep the lower credit.
+    const assisted = !!attempt.vocabulary.hints?.used;
+    if (!round) {
+      rounds.set(key, { earliest: attempt, lowest: attempt, assisted });
+      continue;
+    }
+    if (byTime(attempt, round.earliest) < 0) round.earliest = attempt;
+    if ((attempt.score - round.lowest.score || byTime(attempt, round.lowest)) < 0) round.lowest = attempt;
+    round.assisted ||= assisted;
   }
-  return attempts.filter(attempt => !attempt.vocabulary || first.get(roundKey(attempt)) === attempt);
+  return attempts.filter(attempt => {
+    if (!attempt.vocabulary) return true;
+    const round = rounds.get(roundKey(attempt));
+    return !!round && attempt === (round.assisted ? round.lowest : round.earliest);
+  });
 }
 
 export function vocabularyResults(attempts: readonly Attempt[]) {
   const history = attempts.filter(attempt => attempt.vocabulary);
   const first = scoredAttempts(history);
+  const correct = (attempt: Attempt) => attempt.vocabulary?.optionId === attempt.itemId;
   return { first, correct: first.filter(attempt => attempt.perfect).length,
-    resolved: new Set(history.filter(attempt => attempt.perfect).map(attempt => attempt.itemId)).size,
-    wrong: history.filter(attempt => !attempt.perfect).length };
+    assisted: new Set(history.filter(attempt => correct(attempt) && attempt.vocabulary?.hints?.used).map(attempt => attempt.itemId)).size,
+    credit: first.reduce((sum, attempt) => sum + attempt.score, 0),
+    resolved: new Set(history.filter(correct).map(attempt => attempt.itemId)).size,
+    wrong: history.filter(attempt => !correct(attempt)).length };
 }
 
 const intervals = [1, 3, 7, 14, 30, 60];

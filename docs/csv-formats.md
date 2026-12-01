@@ -38,6 +38,8 @@ No.,Word,Pinyin,POS,Level,Example   Sentence,Sentence Pinyin,English Translation
 
 Optional `Pinyin`/`Pronunciation`/`Romanization`, `POS`/`Part of speech`, `Level`/`HSK Level`, `Example Sentence`, `Sentence Pinyin`/`Sentence Pronunciation`, and `Sentence Translation`/`Example Translation` are retained as metadata and displayed in the preview, library item details and after revealing/checking a flashcard answer. They stay hidden before answering in either translation direction. Empty optional values are allowed. Original metadata keys are trimmed and lowercased, as with legacy CSV columns, and survive CSV export and JSON backup without a schema migration. `No.` and `Mastered ☐` are retained as source metadata; they do not replace stable item IDs or create review attempts. The shipped Language example uses synthetic beginner vocabulary, not a private HSK6 dataset.
 
+Languages multiple-choice practice can show the target-language example as a hint when it contains the prompt and passes a check for visible answer text. The example translation stays hidden until the question is answered. Without a usable example, the lightbulb crosses out one wrong choice at a time.
+
 ## Multiple choice
 
 Original headers:

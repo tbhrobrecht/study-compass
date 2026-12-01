@@ -7,7 +7,7 @@ import { type AnswerId, type Attempt, type Category, type Direction, type Filter
 import { categories, groupsIn, groupForDeck, categoryOf } from '../domain/categories';
 import { cardSides, evaluateExercise, exercises, exerciseFor, exerciseSettings, isFlashcardReview, normaliseTranslation, type ExerciseId } from '../domain/exercises';
 import { nextQuestion, selectExerciseItems, selectItems, startSession, statistics } from '../domain/study';
-import { answerVocabulary, prepareVocabularyQuestion, scoredAttempts, vocabularyQuestion, vocabularyQueue } from '../domain/vocabulary-practice';
+import { answerVocabulary, nextVocabularyHint, prepareVocabularyQuestion, scoredAttempts, vocabularyQuestion, vocabularyQueue } from '../domain/vocabulary-practice';
 import { createBackup, parseBackup } from '../domain/backup';
 import { parseCsv } from '../domain/csv';
 import type { Device } from '../ports/device';
@@ -129,6 +129,7 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
   const session = library.sessions.find(s => s.id === activeId);
   const focused = screen === 'session' && session?.status === 'active' && (session.filter.category ?? category) === 'languages';
   const reviewingFlashcards = screen === 'session' && session?.status === 'active' && isFlashcardReview(session);
+  const practicingVocabulary = focused && session?.exercise?.type === 'vocabulary-practice';
   useEffect(() => { void content.current?.scrollToTop(0); }, [screen, session?.questionStartedAt]);
   const resume = library.sessions.filter(s => {
     if (s.status !== 'active') return false;
@@ -203,6 +204,12 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
     const question = vocabularyQuestion(session, library.items);
     const result = question && answerVocabulary(session, question, id, device.id(), device.now());
     if (result) void run(() => saveSession(result.next, session, result.attempt ? [result.attempt] : []));
+  };
+  const hintVocabulary = () => {
+    if (!session) return;
+    const question = vocabularyQuestion(session, library.items);
+    const vocabularyHints = question && nextVocabularyHint(session, question);
+    if (vocabularyHints) void amend({ vocabularyHints });
   };
   const moveCard = async (index: number) => {
     if (!session || !isFlashcardReview(session) || index < 0 || index >= session.queue.length || index === session.index) return false;
@@ -295,7 +302,7 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
         </button>)}
       </nav>
     </IonFooter>}
-    <IonContent ref={content} scrollY={!reviewingFlashcards}><main ref={main} tabIndex={-1} className={`shell ${screen === 'session' ? 'session-shell' : ''}${reviewingFlashcards ? ' flashcard-session-shell' : ''}`}>
+    <IonContent ref={content} scrollY={!reviewingFlashcards && !practicingVocabulary}><main ref={main} tabIndex={-1} className={`shell ${screen === 'session' ? 'session-shell' : ''}${reviewingFlashcards ? ' flashcard-session-shell' : ''}${practicingVocabulary ? ' vocabulary-session-shell' : ''}`}>
       {!Capacitor.isNativePlatform() && <PwaStatus studying={screen === 'session'} busy={busy} focused={focused} />}
       {status && <div hidden={focused}>{status}</div>}
       {error && <div className="error-box global-message" role="alert"><strong>Couldn’t complete that action.</strong><p>{error}</p><button onClick={() => ready ? setError('') : window.location.reload()}>{ready ? 'Dismiss' : 'Reload'}</button></div>}
@@ -396,7 +403,7 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
       }} onReveal={() => amend({ revealed: !session.revealed })} onSubmit={submit} onNext={() => void run(() => {
         const next = nextQuestion(session, library.items, device.now());
         return saveSession(prepareVocabularyQuestion(next, library), session);
-      })} onVocabularyChoice={chooseVocabulary} onMoveCard={moveCard} onRate={rate} onBookmark={bookmark} onFinish={() => void run(() => finishExam(session))} />}
+      })} onVocabularyChoice={chooseVocabulary} onVocabularyHint={hintVocabulary} onMoveCard={moveCard} onRate={rate} onBookmark={bookmark} onFinish={() => void run(() => finishExam(session))} />}
       {screen === 'progress' && <Progress library={library} category={category} filter={filter} setFilter={setFilter} now={now} onResume={s => { setSessionReturn('home'); setActiveId(s.id); setNotice(''); setScreen('session'); }} />}
       {screen === 'settings' && <div className="page-stack narrow"><div><h1>Settings</h1><p className="muted">Manage your appearance, account, and backups.</p></div>
         <section className="panel appearance-panel"><div><h2>Appearance</h2><p className="muted">Use your device setting or choose a mode.</p></div><label>Colour mode<select value={theme} disabled={busy} onChange={e => saveTheme(e.target.value as Theme)}><option value="system">Match device</option><option value="light">Day</option><option value="dark">Night</option></select></label></section>
@@ -432,16 +439,21 @@ function Progress({ library, category, filter, setFilter, now, onResume }: { lib
     ? (vocabularyReviews.length ? vocabularyReviews.filter(a => a.perfect).length / vocabularyReviews.length : null) : stats.accuracy;
   const days = Array.from({ length: 7 }, (_, i) => { const date = new Date(now); date.setDate(date.getDate() - (6 - i)); const count = reviews.filter(a => new Date(a.at).toDateString() === date.toDateString()).length; return { day: date.toLocaleDateString(undefined, { weekday: 'short' }), count }; });
   const max = Math.max(1, ...days.map(d => d.count));
-  return <div className="page-stack"><div><h1>Progress</h1><p className="muted">{category === 'languages' ? 'Review your answers and saved study sessions.' : 'Review your activity, recall scores, and saved sessions.'}</p></div><div className="panel"><Filters library={library} category={category} value={filter} onChange={setFilter} targets={false} /></div><div className="stat-grid"><Stat value={String(stats.attempts)} label="Total reviews" /><Stat value={percent(accuracy)} label={category === 'languages' ? 'Vocabulary first-try accuracy' : 'Exact recall'} /><Stat value={percent(stats.average)} label="Average credit" /></div><section className="panel"><h2>The past seven days</h2><div className="activity-chart" role="list" aria-label="Daily review counts">{days.map((d, i) => <div role="listitem" aria-label={`${d.day}: ${d.count} reviews`} key={i}><strong>{d.count}</strong><div className="bar-track"><span className={d.count ? undefined : 'zero'} style={{ height: `${d.count / max * 100}%` }} /></div><span>{d.day}</span></div>)}</div></section>
+  return <div className="page-stack"><div><h1>Progress</h1><p className="muted">{category === 'languages' ? 'Review your answers and saved study sessions.' : 'Review your activity, recall scores, and saved sessions.'}</p></div><div className="panel"><Filters library={library} category={category} value={filter} onChange={setFilter} targets={false} /></div><div className="stat-grid"><Stat value={String(stats.attempts)} label="Total reviews" /><Stat value={percent(accuracy)} label={category === 'languages' ? 'Independent vocabulary accuracy' : 'Exact recall'} /><Stat value={percent(stats.average)} label="Average credit" /></div><section className="panel"><h2>The past seven days</h2><div className="activity-chart" role="list" aria-label="Daily review counts">{days.map((d, i) => <div role="listitem" aria-label={`${d.day}: ${d.count} reviews`} key={i}><strong>{d.count}</strong><div className="bar-track"><span className={d.count ? undefined : 'zero'} style={{ height: `${d.count / max * 100}%` }} /></div><span>{d.day}</span></div>)}</div></section>
     <section><h2>By {categories[category].group}</h2>{!groupsIn(library, category).length && <p className="muted">Add material in the library to track progress here.</p>}<div className="subject-grid">{groupsIn(library, category).filter(s => !filter.subjectId || s.id === filter.subjectId).map(s => { const deckIds = new Set(library.decks.filter(d => d.subjectId === s.id).map(d => d.id)); const subjectStats = statistics(items.filter(i => deckIds.has(i.deckId)), attempts); return <div className="panel" key={s.id}><h3>{s.name}</h3><p>{subjectStats.reviewed} / {subjectStats.total} reviewed · {percent(subjectStats.accuracy)} exact</p><p className="meta">{subjectStats.incorrect} need another look</p></div>; })}</div></section>
     <section className="panel"><h2>By learning set</h2>{library.decks.filter(d => items.some(i => i.deckId === d.id)).map(d => { const s = statistics(items.filter(i => i.deckId === d.id), attempts); return <div className="history-row" key={d.id}><strong>{d.name}</strong><span>{s.reviewed} / {s.total} reviewed · {percent(s.average)} average credit</span></div>; })}{!items.length && <p className="muted">Import some material to begin tracking progress.</p>}</section>
     <section className="panel"><h2>Saved sessions & results</h2>{library.sessions.filter(s => s.queue.some(id => ids.has(id))).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(s => <div className="history-row" key={s.id}><div><strong>{exerciseFor(s).label}</strong><p className="meta">{new Date(s.startedAt).toLocaleString()} · {s.status === 'active' ? 'In progress' : 'Complete'}</p></div><button onClick={() => onResume(s)}>{s.status === 'active' ? 'Resume' : 'Results'}</button></div>)}</section>
     <section className="panel"><h2>Recent review history</h2>{!attempts.length && <p className="muted">Your first review will appear here.</p>}{[...attempts].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30).map(a => {
       const item = library.items.find(i => i.id === a.itemId)!;
       const option = a.vocabulary && library.items.find(i => i.id === a.vocabulary?.optionId);
-      const outcome = a.vocabulary ? (a.perfect ? (a.vocabulary.firstAttempt ? 'Correct on first try' : 'Correct after retry') : 'Incorrect choice') : (a.perfect ? 'Exact recall' : 'Needs another look');
+      const hints = a.vocabulary?.hints?.used ?? 0;
+      const outcome = a.vocabulary ? (a.vocabulary.optionId !== a.itemId ? 'Incorrect choice'
+        : hints ? 'Correct with help' : a.vocabulary.firstAttempt ? 'Correct on first try' : 'Correct after retry')
+        : (a.perfect ? 'Exact recall' : 'Needs another look');
       return <details className="item-detail" key={a.id}><summary><span>{item.kind === 'card' ? cardSides(item, library.sessions.find(s => s.id === a.sessionId)?.exercise).prompt : prompt(item)}</span> <span className="meta">{a.vocabulary ? outcome : `${Math.round(a.score * 100)}% credit`}</span></summary>
-        <p>{a.vocabulary ? `Selected: ${option?.kind === 'card' ? option.definition : 'Unavailable'}` : `${outcome} · ${a.typedAnswer ?? a.recall ?? `selected: ${a.selected.join(', ') || 'none'}`}`}</p><p className="meta">{new Date(a.at).toLocaleString()} · {(a.responseMs / 1000).toFixed(1)} seconds · {a.vocabulary ? 'Vocabulary practice' : policies[a.policy].name}</p></details>;
+        <p>{a.vocabulary ? `Selected: ${option?.kind === 'card' ? option.definition : 'Unavailable'}` : `${outcome} · ${a.typedAnswer ?? a.recall ?? `selected: ${a.selected.join(', ') || 'none'}`}`}</p>
+        {hints > 0 && <p className="meta">{hints} {hints === 1 ? 'hint' : 'hints'} · {Math.round(a.score * 100)}% credit</p>}
+        <p className="meta">{new Date(a.at).toLocaleString()} · {(a.responseMs / 1000).toFixed(1)} seconds · {a.vocabulary ? 'Vocabulary practice' : policies[a.policy].name}</p></details>;
     })}</section>
   </div>;
 }
