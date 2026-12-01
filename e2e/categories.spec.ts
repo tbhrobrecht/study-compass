@@ -74,11 +74,11 @@ test('pronounces the original term once per tap or long press and stops when lea
   await page.getByRole('button', { name: /^Flashcards/ }).click();
   const events = () => page.evaluate(() => (window as unknown as { spokenEvents: string[] }).spokenEvents);
   const speaker = page.getByRole('button', { name: 'Pronounce term' });
-  await expect.poll(events).toEqual(['fr-FR:Bonjour:1']);
+  await expect.poll(events).toEqual(['en:Hello:1']);
   await expect(page.getByRole('button', { name: /Play (prompt|answer)|Stop audio/ })).toHaveCount(0);
   if (test.info().project.name.startsWith('mobile')) await speaker.tap();
   else await speaker.click();
-  await expect.poll(events).toEqual(['fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:1']);
+  await expect.poll(events).toEqual(['en:Hello:1', 'stop', 'fr-FR:Bonjour:1']);
   const bounds = (await speaker.boundingBox())!;
   const x = Math.round(bounds.x + bounds.width / 2), y = Math.round(bounds.y + bounds.height / 2);
   if (browserName === 'chromium' && test.info().project.name === 'mobile-chromium') {
@@ -90,7 +90,7 @@ test('pronounces the original term once per tap or long press and stops when lea
   } else {
     await speaker.click({ delay: 520 });
   }
-  await expect.poll(events).toEqual(['fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:0.65']);
+  await expect.poll(events).toEqual(['en:Hello:1', 'stop', 'fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:0.65']);
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x - 70, y + 15, { steps: 4 });
@@ -102,9 +102,9 @@ test('pronounces the original term once per tap or long press and stops when lea
   await expect(page.getByRole('heading', { name: 'Hello' })).toBeVisible();
   await expect(page.locator('.flashcard-translation')).toHaveText('Bonjour');
   await speaker.press('Shift+Enter');
-  await expect.poll(events).toEqual(['fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:0.65', 'stop', 'fr-FR:Bonjour:0.65']);
+  await expect.poll(events).toEqual(['en:Hello:1', 'stop', 'fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:0.65', 'stop', 'fr-FR:Bonjour:0.65']);
   await page.getByRole('button', { name: 'Save & leave' }).click();
-  await expect.poll(events).toEqual(['fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:0.65', 'stop', 'fr-FR:Bonjour:0.65', 'stop']);
+  await expect.poll(events).toEqual(['en:Hello:1', 'stop', 'fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:0.65', 'stop', 'fr-FR:Bonjour:0.65', 'stop']);
 });
 
 test('language flashcards stay usable without browser speech or recall ratings', async ({ page }) => {

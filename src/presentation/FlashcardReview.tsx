@@ -115,7 +115,8 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
         }} />
       <div className="flashcard-tools">
         {language && <FlashcardSpeaker term={{ text: card.term, locale: language.targetLocale }}
-          automatic={library.settings[0]?.autoPronounce ?? false} disabled={locked} />}
+          autoPrompt={library.settings[0]?.autoPronounce ? { text: sides.prompt, locale: language[sides.promptSide] } : undefined}
+          disabled={locked} />}
         <button className={`flashcard-tool icon-button ${marked ? 'is-bookmarked' : ''}`}
           aria-label={marked ? 'Remove bookmark' : 'Bookmark flashcard'} aria-pressed={marked}
           disabled={locked} onClick={() => onBookmark(card)}>

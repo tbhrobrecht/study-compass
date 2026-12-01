@@ -34,8 +34,8 @@ export function Pronunciation({ prompt, answer, automatic }: { prompt: SpokenTex
   </div>;
 }
 
-export function FlashcardSpeaker({ term, automatic, disabled }: { term: SpokenText; automatic: boolean; disabled: boolean }) {
-  const { speech, status, setStatus } = usePronunciation(term, automatic);
+export function FlashcardSpeaker({ term, autoPrompt, disabled }: { term: SpokenText; autoPrompt?: SpokenText; disabled: boolean }) {
+  const { speech, status, setStatus } = usePronunciation(autoPrompt ?? term, !!autoPrompt);
   const hint = useId();
   const press = useRef<{ id: number; x: number; y: number; started: number; moved: boolean } | null>(null);
   const clickRate = useRef<number | null>(1);
