@@ -348,12 +348,14 @@ export function FlashcardReview({ session, library, busy, onMove, onReveal, onBo
 
   return <section className="flashcard-review">
     <div className="flashcard-header">
-      <button ref={screenStart} className="text-button" disabled={busy} onClick={view.kind === 'preview' ? showOverview : onExit}>
-        <IonIcon icon={arrowBackOutline} aria-hidden="true" />{view.kind === 'preview' ? 'Back to all flashcards' : 'Save & leave'}
+      <button ref={screenStart} className="text-button" disabled={busy}
+        aria-label={view.kind === 'preview' ? 'Back to all flashcards' : undefined}
+        onClick={view.kind === 'preview' ? showOverview : onExit}>
+        <IonIcon icon={arrowBackOutline} aria-hidden="true" /> Back
       </button>
+      <progress aria-label="Session progress" value={index + 1} max={cards.length} />
       <span className="meta" aria-live="polite">{index + 1} of {cards.length}</span>
     </div>
-    <progress aria-label="Session progress" value={index + 1} max={cards.length} />
     {cards[index] ? <CardStack key={view.kind} cards={cards} index={index} revealed={revealed}
       session={session} library={library} busy={busy} onBookmark={onBookmark}
       onMove={view.kind === 'preview' ? index => { setView({ kind: 'preview', index, revealed: false }); return true; } : onMove}
