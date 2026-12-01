@@ -8,6 +8,7 @@ import { groupForDeck } from '../domain/categories';
 import { vocabularyQuestion, vocabularyResults } from '../domain/vocabulary-practice';
 import { Pronunciation } from './Pronunciation';
 import { VocabularyDetails } from './VocabularyDetails';
+import { FlashcardReview } from './FlashcardReview';
 
 function TypedResponse({ busy, onSubmit }: { busy: boolean; onSubmit: (answer: string) => void }) {
   const [answer, setAnswer] = useState('');
@@ -31,37 +32,10 @@ function ChoiceOptions({ question, session, checked, practice = false, busy, onS
   })}</div>;
 }
 
-function CardOverview({ session, items, busy, onMove }: { session: Session; items: Item[]; busy: boolean; onMove: (index: number) => void }) {
-  const overview = useRef<HTMLDetailsElement>(null);
-  const summary = useRef<HTMLElement>(null);
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [limit, setLimit] = useState(50);
-  const search = query.toLowerCase().trim();
-  const cards = open ? new Map(items.filter(item => item.kind === 'card').map(item => [item.id, item])) : new Map();
-  const matches = open ? session.queue.flatMap((id, index) => {
-    const card = cards.get(id);
-    return card && (card.term.toLowerCase().includes(search) || card.definition.toLowerCase().includes(search)) ? [{ card, index }] : [];
-  }) : [];
-  return <details className="card-overview" ref={overview} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary ref={summary}>All flashcards <span className="meta">{session.queue.length}</span></summary>
-    {open && <div className="card-overview-body">
-      <label>Search flashcards<input type="search" value={query} onChange={event => { setQuery(event.target.value); setLimit(50); }} /></label>
-      {!matches.length && <p className="meta">No matching flashcards.</p>}
-      <ul>{matches.slice(0, limit).map(({ card, index }) => <li key={index}><button disabled={busy} aria-current={index === session.index || undefined} onClick={() => {
-        if (overview.current) overview.current.open = false;
-        summary.current?.focus();
-        onMove(index);
-      }}><strong>{card.term}</strong><span className="meta">{card.definition}</span></button></li>)}</ul>
-      {matches.length > limit && <button onClick={() => setLimit(limit + 50)}>Show more flashcards</button>}
-    </div>}
-  </details>;
-}
-
 export function SessionView({ session, library, busy, now, focused, onSelect, onReveal, onSubmit, onNext, onVocabularyChoice, onMoveCard, onRate, onBookmark, onExit, onFinish }: {
   session: Session; library: Library; busy: boolean; now: number; focused: boolean;
   onSelect: (id: AnswerId) => void; onReveal: () => void; onSubmit: (answer?: string) => void; onNext: () => void;
-  onVocabularyChoice: (id: AnswerId) => void; onMoveCard: (index: number) => void;
+  onVocabularyChoice: (id: AnswerId) => void; onMoveCard: (index: number) => void | Promise<void>;
   onRate: (rating: NonNullable<Attempt['recall']>) => void; onBookmark: (item: Item) => void; onExit: () => void; onFinish: () => void;
 }) {
   const item = library.items.find(i => i.id === session.queue[session.index]);
@@ -70,7 +44,6 @@ export function SessionView({ session, library, busy, now, focused, onSelect, on
   const vocabulary = exercise.interaction === 'vocabulary';
   const browse = isFlashcardReview(session);
   const sides = item?.kind === 'card' ? cardSides(item, session.exercise) : undefined;
-  const flipped = browse && session.revealed;
   const language = item && exercise.settings.includes('speech') ? groupForDeck(library, item.deckId)?.language : undefined;
   const history = library.attempts.filter(a => a.sessionId === session.id);
   // A shared exam can contain independent submissions from two devices. Keep all
@@ -120,12 +93,14 @@ export function SessionView({ session, library, busy, now, focused, onSelect, on
     <h2>{mistakes.length ? 'Give these another look' : 'Everything recalled correctly'}</h2>
     {mistakes.map(a => { const q = library.items.find(i => i.id === a.itemId); return q ? <div className="panel mistake" key={a.id}><p className="meta">{Math.round(a.score * 100)}% credit · {Math.round(a.responseMs / 1000)} seconds</p><h3>{q.kind === 'card' ? cardSides(q, session.exercise).prompt : prompt(q)}</h3>{q.kind === 'mcq' ? <><p>Your answer: {a.selected.map(id => q.options.find(o => o.id === id)?.text).join('; ') || 'Unanswered'}</p><p className="correct-text">Correct: {q.options.filter(o => q.correct.includes(o.id)).map(o => o.text).join('; ')}</p>{q.explanation && <p className="preserve">{q.explanation}</p>}</> : <>{a.typedAnswer !== undefined && <p className="preserve">Your answer: {a.typedAnswer}</p>}<p className="preserve">{cardSides(q, session.exercise).answer}</p>{q.formula && <pre>{q.formula}</pre>}</>}<button onClick={() => onBookmark(q)}>{library.bookmarks.some(b => b.id === q.id) ? 'Remove bookmark' : 'Bookmark'}</button></div> : null; })}
   </div>;
+  if (browse) return <FlashcardReview key={session.id} session={session} library={library} busy={busy}
+    onMove={onMoveCard} onReveal={onReveal} onBookmark={onBookmark} onExit={onExit} />;
   if (!item) return <div className="panel"><h1 ref={heading} tabIndex={-1}>Material unavailable</h1><button onClick={onExit}>Back to Study</button></div>;
   const result = item.kind === 'mcq' && session.answered && !isExam ? evaluateExercise(session, item, session.selected, null) : null;
   const remaining = session.deadline ? Math.max(0, Math.ceil((Date.parse(session.deadline) - now) / 1000)) : null;
   const generated = vocabulary ? vocabularyQuestion(session, library.items) : undefined;
   if (vocabulary && !generated) return <div className="panel"><h1 ref={heading} tabIndex={-1}>Vocabulary unavailable</h1><button onClick={onExit}>Back</button></div>;
-  const progress = browse ? session.index + 1 : session.index + Number(vocabulary && session.answered);
+  const progress = session.index + Number(vocabulary && session.answered);
   return <div className="practice page-stack">
     <div className="section-heading compact"><button className="text-button" disabled={focused && busy} onClick={onExit}><IonIcon icon={arrowBackOutline} /> Save & leave</button>{focused
       ? <div className="practice-meta"><span>{session.mode === 'quick' ? `${attempts.length} reviewed` : `${session.index + 1} of ${session.queue.length}`}</span>{remaining !== null && <span role="timer" aria-label="Time remaining">{Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}</span>}</div>
@@ -135,7 +110,7 @@ export function SessionView({ session, library, busy, now, focused, onSelect, on
     <section className="question-panel panel">
       <div className={focused ? 'section-heading study-prompt' : 'section-heading compact'}>
         {!focused && <p className="deck-label">{library.decks.find(d => d.id === item.deckId)?.name}</p>}
-        {focused && <h1 ref={heading} tabIndex={-1} className="question-text preserve" lang={language && sides ? language[flipped ? sides.answerSide : sides.promptSide] : undefined}>{flipped ? sides?.answer : sides?.prompt ?? prompt(item)}</h1>}
+        {focused && <h1 ref={heading} tabIndex={-1} className="question-text preserve" lang={language && sides ? language[sides.promptSide] : undefined}>{sides?.prompt ?? prompt(item)}</h1>}
         <button className={`bookmark ${bookmarked ? 'is-bookmarked' : ''}`} aria-label={bookmarked ? 'Remove bookmark' : 'Bookmark question'} aria-pressed={bookmarked} disabled={busy} onClick={() => onBookmark(item)}><IonIcon icon={bookmarked ? bookmark : bookmarkOutline} /></button>
       </div>
       {!focused && <h1 ref={heading} tabIndex={-1} className="question-text preserve" lang={language && sides ? language[sides.promptSide] : undefined}>{sides?.prompt ?? prompt(item)}</h1>}
@@ -157,19 +132,10 @@ export function SessionView({ session, library, busy, now, focused, onSelect, on
         <h2>{typedResult?.perfect ? 'Correct' : 'Review the translation'}</h2>
         {typedResult?.typedAnswer !== undefined && <p className="preserve">Your answer: {typedResult.typedAnswer}</p>}
         <p className="definition preserve" lang={language && sides ? language[sides.answerSide] : undefined}>{sides?.answer}</p>
-      </div> : <TypedResponse key={session.questionStartedAt + ':' + session.index} busy={busy} onSubmit={onSubmit} />) : browse ? <>
-        <button className="reveal-zone flip-card" disabled={busy} onClick={onReveal}><IonIcon icon={layersOutline} />{flipped ? 'Show prompt' : 'Reveal answer'}</button>
-        {flipped && item.formula && <pre className="formula">{item.formula}</pre>}
-      </> : <>{session.revealed ? <div className="card-answer" ref={cardAnswer} tabIndex={-1}><p className="deck-label">Answer</p><p className="definition preserve" lang={language && sides ? language[sides.answerSide] : undefined}>{sides?.answer}</p>{item.formula && <pre className="formula">{item.formula}</pre>}</div> : <button className="reveal-zone" disabled={busy} onClick={onReveal}><IonIcon icon={layersOutline} /><span>Reveal answer</span></button>}</>}
+      </div> : <TypedResponse key={session.questionStartedAt + ':' + session.index} busy={busy} onSubmit={onSubmit} />) : <>{session.revealed ? <div className="card-answer" ref={cardAnswer} tabIndex={-1}><p className="deck-label">Answer</p><p className="definition preserve" lang={language && sides ? language[sides.answerSide] : undefined}>{sides?.answer}</p>{item.formula && <pre className="formula">{item.formula}</pre>}</div> : <button className="reveal-zone" disabled={busy} onClick={onReveal}><IonIcon icon={layersOutline} /><span>Reveal answer</span></button>}</>}
       {item.kind === 'card' && (session.revealed || session.answered) && <VocabularyDetails metadata={item.metadata} />}
     </section>
-    {browse ? <>
-      <div className="card-navigation" aria-label="Flashcard navigation">
-        <button disabled={busy || session.index === 0} onClick={() => onMoveCard(session.index - 1)}>Previous card</button>
-        <button disabled={busy || session.index + 1 >= session.queue.length} onClick={() => onMoveCard(session.index + 1)}>Next card</button>
-      </div>
-      <CardOverview key={session.id} session={session} items={library.items} busy={busy} onMove={onMoveCard} />
-    </> : vocabulary ? session.answered && <div className="session-actions"><button className="primary full" disabled={busy} onClick={onNext}>{session.index + 1 === session.queue.length ? 'Finish practice' : 'Next question'}</button></div>
+    {vocabulary ? session.answered && <div className="session-actions"><button className="primary full" disabled={busy} onClick={onNext}>{session.index + 1 === session.queue.length ? 'Finish practice' : 'Next question'}</button></div>
       : (item.kind === 'mcq' || session.revealed || (typed && session.answered)) && <div className="session-actions">
       {typed ? <button className="primary full" disabled={busy} onClick={onNext}>Next question</button> : item.kind === 'card' ? <><p className="meta center">How well did you recall it?</p><div className="recall-grid">{(['again', 'hard', 'good', 'easy'] as const).map(r => <button className={r === 'again' ? 'again' : ''} key={r} disabled={busy} onClick={() => onRate(r)}>{r === 'again' ? 'Again' : r === 'hard' ? 'Hard' : r === 'good' ? 'Good' : 'Easy'}</button>)}</div><p className="meta center">“Again” cards return at the end of this session.</p></>
       : <button className="primary full" disabled={busy || (!session.answered && !session.selected.length)} onClick={session.answered ? onNext : () => onSubmit()}>{busy ? 'Saving…' : session.answered ? 'Next question' : isExam ? (session.index === session.queue.length - 1 ? 'Save & finish exam' : 'Save & next question') : 'Check answer'}</button>}

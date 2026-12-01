@@ -46,12 +46,13 @@ describe('browser speech', () => {
     const status = vi.fn();
     adapter.play('Pardon', 'fr-FR', status);
     const first = speak.mock.calls[0][0];
-    expect(first).toMatchObject({ text: 'Pardon', lang: 'fr-FR' });
+    expect(first).toMatchObject({ text: 'Pardon', lang: 'fr-FR', rate: 1 });
     first.onerror?.();
     expect(status).toHaveBeenLastCalledWith('unavailable');
     getVoices.mockReturnValue([voice('fr-CA')]);
-    adapter.play('Pardon', 'fr-FR', status);
+    adapter.play('Pardon', 'fr-FR', status, 0.65);
     const second = speak.mock.calls[1][0];
+    expect(second).toMatchObject({ rate: 0.65 });
     expect(second.voice?.lang).toBe('fr-CA');
     second.onend?.();
     expect(status).toHaveBeenLastCalledWith('stopped');

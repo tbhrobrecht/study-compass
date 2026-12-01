@@ -23,7 +23,7 @@ export function browserSpeech(host: Pick<Window, 'speechSynthesis'> & { SpeechSy
   };
   return {
     stop,
-    play(text: string, locale: string, notify: (event: SpeechEvent) => void) {
+    play(text: string, locale: string, notify: (event: SpeechEvent) => void, rate = 1) {
       stop();
       try {
         const voices = synthesis.getVoices();
@@ -31,6 +31,7 @@ export function browserSpeech(host: Pick<Window, 'speechSynthesis'> & { SpeechSy
         if (voices.length && !voice) { notify('unavailable'); return; }
         const utterance = new Utterance(text);
         utterance.lang = locale;
+        utterance.rate = rate;
         if (voice) utterance.voice = voice;
         active = utterance;
         const finish = (event: SpeechEvent) => {
