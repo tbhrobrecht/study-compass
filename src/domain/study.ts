@@ -52,6 +52,7 @@ export function nextQuestion(session: Session, items: readonly Item[], now: stri
   const next = { ...session, queue, index, status, selected: [], optionOrder: item?.kind === 'mcq' ? optionOrder(item) : [],
     answered: false, revealed: false, questionStartedAt: now, updatedAt: now, revision: session.revision + 1 };
   delete next.vocabularyOptions;
+  delete next.vocabularyHints;
   return next;
 }
 export function statistics(items: readonly Item[], attempts: readonly Attempt[]) {

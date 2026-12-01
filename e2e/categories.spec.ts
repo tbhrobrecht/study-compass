@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { createBackup } from '../src/domain/backup';
 import { parseCsv } from '../src/domain/csv';
+import { emptyLibrary } from '../src/domain/model';
 import { offlineHost } from './offline-host';
 
 const mainNav = (page: Page, name: string) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click();
@@ -179,6 +181,137 @@ test('saves vocabulary guesses and option order, then prioritises the missed ter
   await expect(page.getByText('1 of 1', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Save & leave' }).click();
   await expect(nav).toBeVisible();
+});
+
+test('restores vocabulary hints offline and keeps the advance button clear of the options', async ({ page, context, browserName }) => {
+  const host = await offlineHost();
+  const at = '2026-01-01T00:00:00.000Z';
+  const deckId = 'greetings';
+  const rows = [
+    { term: 'Bonjour', meaning: 'Hello', example: 'Bonjour, comment allez-vous ?' },
+    { term: 'Merci', meaning: 'Thank you', example: 'Merci pour votre visite.' },
+    { term: 'Demain', meaning: 'Tomorrow', example: 'Je reviendrai demain.' },
+    { term: 'Soir', meaning: 'Evening', example: 'Nous sortons ce soir.' },
+  ];
+  const material = { ...emptyLibrary(),
+    subjects: [{ id: 'fr', name: 'French', language: { targetLocale: 'fr-FR', referenceLocale: 'en' } }],
+    decks: [{ id: deckId, subjectId: 'fr', lectureId: null, name: 'Greetings', createdAt: at }],
+    items: rows.map(({ term, meaning, example }) => ({ id: term, kind: 'card' as const, deckId, createdAt: at,
+      term, definition: meaning, formula: '', metadata: { 'example sentence': example, pos: 'Test metadata' },
+    })),
+  };
+  await page.addInitScript(() => {
+    const rates: number[] = [];
+    Object.defineProperty(window, 'spokenRates', { value: rates });
+    Object.defineProperty(window, 'speechSynthesis', { value: {
+      getVoices: () => [{ lang: 'fr-FR', localService: true }],
+      speak: (utterance: { rate: number }) => rates.push(utterance.rate), cancel: () => {},
+    } });
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: class { constructor(public text: string) {} } });
+  });
+  try {
+    await page.goto(host.url);
+    await mainNav(page, 'Settings');
+    await page.getByLabel('Choose backup to restore').setInputFiles({
+      name: 'vocabulary.json', mimeType: 'application/json', buffer: Buffer.from(createBackup(material, at)),
+    });
+    await page.getByRole('button', { name: 'Merge backup', exact: true }).click();
+    await expect(page.getByText('Backup merged. Your existing local progress was preserved.')).toBeVisible();
+    await mainNav(page, 'Study');
+    await category(page, 'Languages');
+    await page.getByRole('button', { name: 'Practice', exact: true }).click();
+    const heading = page.locator('.question-text');
+    const hint = page.getByRole('button', { name: 'Get a hint' });
+    const speaker = page.getByRole('button', { name: 'Pronounce term' });
+    const bookmark = page.getByRole('button', { name: 'Bookmark question' });
+    const options = page.getByRole('group', { name: 'Answer options' }).getByRole('button');
+    const eliminated = options.filter({ hasText: 'Eliminated by hint' });
+    const next = page.getByRole('button', { name: 'Next question' });
+    const current = async () => {
+      const term = await heading.innerText();
+      return rows.find(row => row.term === term)!;
+    };
+    await expect(options).toHaveCount(4);
+    const first = await current();
+    const chooseCorrect = (meaning: string) => options.filter({ has: page.getByText(meaning, { exact: true }) }).click();
+
+    await expect(page.getByText(/Choose the translation/)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Play (prompt|answer)|Stop audio/ })).toHaveCount(0);
+    const rates = () => page.evaluate(() => (window as unknown as { spokenRates: number[] }).spokenRates);
+    if (test.info().project.name.startsWith('mobile')) await speaker.tap();
+    else await speaker.click();
+    const { x, y, width, height } = (await speaker.boundingBox())!;
+    if (browserName === 'chromium' && test.info().project.name === 'mobile-chromium') {
+      const touch = await context.newCDPSession(page);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + width / 2, y: y + height / 2 }] });
+      await new Promise(resolve => setTimeout(resolve, 520));
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await touch.detach();
+    } else await speaker.click({ delay: 520 });
+    await expect.poll(rates).toEqual([1, 0.65]);
+    await bookmark.click();
+    await expect(page.getByRole('button', { name: 'Remove bookmark' })).toBeVisible();
+    const originalOrder = await options.locator('.grow').allTextContents();
+    await hint.click();
+    await expect(page.getByText(first.example, { exact: true })).toBeVisible();
+    await expect(eliminated).toHaveCount(0);
+    await hint.click();
+    await expect(eliminated).toHaveCount(1);
+    await expect(eliminated).toBeDisabled();
+    await expect(next).toHaveCount(0);
+
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    await host.close();
+    await page.reload();
+    await expect(heading).toHaveText(first.term);
+    await expect(options.locator('.grow')).toHaveText(originalOrder);
+    await expect(eliminated).toHaveCount(1);
+    await expect(page.getByText(first.example, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove bookmark' })).toBeVisible();
+    await chooseCorrect(first.meaning);
+    await expect(page.getByText('Correct with help · 50% credit', { exact: true })).toBeVisible();
+    await expect(page.getByText('Test metadata', { exact: true })).toBeVisible();
+
+    for (const viewport of [{ width: 320, height: 525 }, { width: 844, height: 390 },
+      { width: 820, height: 1180 }, { width: 1280, height: 900 }]) {
+      await page.setViewportSize(viewport);
+      await expect(next).toBeInViewport({ ratio: 1 });
+      const arrow = (await next.boundingBox())!;
+      const card = (await page.locator('.vocabulary-paper').boundingBox())!;
+      const frame = page.locator('.vocabulary-session-shell');
+      expect(arrow.y).toBeGreaterThanOrEqual(card.y + card.height);
+      expect(arrow.width).toBeGreaterThanOrEqual(44);
+      expect(await frame.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    }
+    await page.setViewportSize({ width: 320, height: 525 });
+    await page.screenshot({ path: test.info().outputPath('vocabulary-assisted-mobile.png') });
+    await page.reload();
+    await expect(next).toBeVisible();
+    await expect(page.getByText('Correct with help · 50% credit', { exact: true })).toBeVisible();
+    await next.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+    await expect(page.getByText('2 of 4', { exact: true })).toBeVisible();
+    await expect(next).toHaveCount(0);
+    await expect(eliminated).toHaveCount(0);
+    const second = await current();
+    await hint.click();
+    await expect(page.getByText(second.example, { exact: true })).toBeVisible();
+    for (let count = 1; count <= 3; count++) {
+      await hint.click();
+      await expect(eliminated).toHaveCount(count);
+    }
+    await expect(hint).toBeDisabled();
+    await chooseCorrect(second.meaning);
+    await expect(page.getByText('Correct with help · 0% credit', { exact: true })).toBeVisible();
+    for (const index of [3, 4]) {
+      await next.click();
+      await expect(page.getByText(`${index} of 4`, { exact: true })).toBeVisible();
+      await chooseCorrect((await current()).meaning);
+      await expect(page.getByText('Correct on the first try', { exact: true })).toBeVisible();
+    }
+    await page.getByRole('button', { name: 'Finish practice' }).click();
+    await expect(page.getByText('2 correct with help · 2.50 / 4 points', { exact: true })).toBeVisible();
+    await expect(page.getByText('2 of 4 correct on the first try', { exact: true })).toBeVisible();
+  } finally { await host.close(); }
 });
 
 test('navigates the card stack by swipe, edge tap and keyboard without revealing by accident', async ({ page, context, browserName }) => {

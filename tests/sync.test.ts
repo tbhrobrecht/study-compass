@@ -7,7 +7,7 @@ import { equal, keyOf, normaliseRecord, type CloudRecord, type Operation, type U
 import { contentKey, defaultFilter, emptyLibrary, type Item } from '../src/domain/model';
 import { card, fixture, now } from './fixtures';
 import { startSession } from '../src/domain/study';
-import { answerVocabulary, prepareVocabularyQuestion, vocabularyQuestion } from '../src/domain/vocabulary-practice';
+import { answerVocabulary, nextVocabularyHint, prepareVocabularyQuestion, vocabularyQuestion } from '../src/domain/vocabulary-practice';
 
 class Cloud implements CloudPort {
   rows = new Map<string, CloudRecord>(); seq = 0; fail = false;
@@ -150,11 +150,11 @@ describe('durable account synchronisation', () => {
     const source=fixture(); source.items[0].id='q2'; source.sessions[0].queue=['q2']; await b.storage.restore(source); await b.sync.sync(true);
     expect((await b.storage.load()).items.map(i=>i.id)).toEqual(expect.arrayContaining(['q1','c1'])); expect((await b.storage.load()).items).toHaveLength(2); expect((await b.storage.load()).sessions[0].queue).toEqual(['q1']);
   });
-  it('remaps a vocabulary distractor on sync and restores the wrong guess on another device', async () => {
+  it('remaps a vocabulary distractor on sync and restores hints and guesses on another device', async () => {
     const account = device();
     const offline = device(account.cloud);
     const fresh = device(account.cloud);
-    const target = { ...card, id: 'hello', term: 'Bonjour', definition: 'Hello' };
+    const target = { ...card, id: 'hello', term: 'Bonjour', definition: 'Hello', metadata: { example: 'Bonjour, comment allez-vous ?' } };
     const distractor = { ...card, id: 'thanks', term: 'Merci', definition: 'Thank you' };
     const library = { ...emptyLibrary(), items: [target, distractor],
       subjects: [{ id: 'fr', name: 'French', language: { targetLocale: 'fr', referenceLocale: 'en' } }],
@@ -166,14 +166,18 @@ describe('durable account synchronisation', () => {
     const session = prepareVocabularyQuestion(startSession('cards', [target], { ...defaultFilter, category: 'languages' }, 'all-or-nothing', 'practice', now,
       1, 0, { type: 'vocabulary-practice', direction: 'target-first' }), imported, () => 0);
     await offline.storage.commitSession(session, null);
-    const guess = answerVocabulary(session, vocabularyQuestion(session, imported.items)!, 'b', 'wrong-vocabulary', now)!;
-    await offline.storage.commitSession(guess.next, session.revision, [guess.attempt!]);
+    const question = vocabularyQuestion(session, imported.items)!;
+    const hinted = { ...session, vocabularyHints: nextVocabularyHint(session, question), revision: 1 };
+    await offline.storage.commitSession(hinted, session.revision);
+    const guess = answerVocabulary(hinted, question, 'b', 'wrong-vocabulary', now)!;
+    await offline.storage.commitSession(guess.next, hinted.revision, [guess.attempt!]);
     await offline.sync.sync(true);
     await fresh.sync.sync(true);
     expect(offline.sync.getSnapshot()).toMatchObject({ phase: 'idle', pending: 0 });
     const downloaded = await fresh.storage.load();
-    expect(downloaded.sessions[0]).toMatchObject({ vocabularyOptions: ['hello', 'thanks'], optionOrder: ['b', 'a'], selected: ['b'], answered: false });
-    expect(downloaded.attempts[0].vocabulary).toEqual({ optionId: 'thanks', firstAttempt: true });
+    expect(downloaded.sessions[0]).toMatchObject({ vocabularyOptions: ['hello', 'thanks'], optionOrder: ['b', 'a'], selected: ['b'], answered: false,
+      vocabularyHints: { example: 'Bonjour, comment allez-vous ?', eliminated: [] } });
+    expect(downloaded.attempts[0].vocabulary).toEqual({ optionId: 'thanks', firstAttempt: true, hints: { used: 1, limit: 2 } });
   });
   it('requires reviewed migration choices and rejects a stale preview', async () => {
     const a=device(); await a.storage.restore(fixture()); const incoming=structuredClone(await a.storage.load()); incoming.subjects[0].name='Incoming';

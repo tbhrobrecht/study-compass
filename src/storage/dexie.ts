@@ -2,6 +2,7 @@ import Dexie, { type Table } from 'dexie';
 import { categoryOf } from '../domain/categories';
 import { type Subject, type Lecture, type Deck, type Item, type Attempt, type Session, type Bookmark, type Settings, type Library, type Draft, contentKey, AttemptSchema, ItemSchema, SessionSchema, SubjectSchema, validateQuestion } from '../domain/model';
 import { checkGroupCategories, validateAttempt, validateLibrary, validateVocabularyState } from '../domain/backup';
+import { vocabularyHintUsage } from '../domain/vocabulary-practice';
 import type { StudyStorage } from '../ports/storage';
 import { equal, initialSyncState, keyOf, normaliseRecord, type Entity, type Operation, type SyncVersion, type SyncConflict, type SyncState, type SyncInbox, type SyncFlag } from '../domain/sync';
 
@@ -135,10 +136,24 @@ export class DexieStorage implements StudyStorage {
       const options = await this.db.items.bulkGet([...(session.vocabularyOptions ?? []), ...validatedAttempts.flatMap(a => a.vocabulary ? [a.vocabulary.optionId] : [])]);
       const byId = new Map([...present, ...options].filter(item => item !== undefined).map(item => [item.id, item]));
       validateVocabularyState(session, byId);
+      if (current?.exercise?.type === 'vocabulary-practice' && current.index === session.index && current.vocabularyHints) {
+        const { example, eliminated } = current.vocabularyHints;
+        if ((example !== undefined && session.vocabularyHints?.example !== example)
+          || !eliminated.every((id, index) => session.vocabularyHints?.eliminated[index] === id)) {
+          throw new Error('Hints already used on this question must be retained.');
+        }
+      }
       for (const attempt of validatedAttempts) {
         const item = byId.get(attempt.itemId);
         if (!item) throw new Error('Attempt study material is missing.');
         validateAttempt(attempt, session, item, attempt.vocabulary && byId.get(attempt.vocabulary.optionId));
+        if (attempt.vocabulary && (attempt.vocabulary.hints || current?.vocabularyHints)
+          && current?.queue[current.index] === attempt.itemId && current.index === session.index) {
+          const hints = vocabularyHintUsage(current);
+          if (!equal(attempt.vocabulary.hints, hints) || attempt.vocabulary.firstAttempt !== !current.selected.length) {
+            throw new Error('Vocabulary attempt does not match the saved question.');
+          }
+        }
       }
       // Unique attempt IDs and the revision check prevent double awarding on retries.
       if (validatedAttempts.length) await this.db.attempts.bulkAdd(validatedAttempts);
