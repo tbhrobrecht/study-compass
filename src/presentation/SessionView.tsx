@@ -35,7 +35,7 @@ function ChoiceOptions({ question, session, checked, practice = false, busy, onS
 export function SessionView({ session, library, busy, now, focused, onSelect, onReveal, onSubmit, onNext, onVocabularyChoice, onMoveCard, onRate, onBookmark, onExit, onFinish }: {
   session: Session; library: Library; busy: boolean; now: number; focused: boolean;
   onSelect: (id: AnswerId) => void; onReveal: () => void; onSubmit: (answer?: string) => void; onNext: () => void;
-  onVocabularyChoice: (id: AnswerId) => void; onMoveCard: (index: number) => void | Promise<void>;
+  onVocabularyChoice: (id: AnswerId) => void; onMoveCard: (index: number) => Promise<boolean>;
   onRate: (rating: NonNullable<Attempt['recall']>) => void; onBookmark: (item: Item) => void; onExit: () => void; onFinish: () => void;
 }) {
   const item = library.items.find(i => i.id === session.queue[session.index]);

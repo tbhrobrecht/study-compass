@@ -113,10 +113,10 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', chrome);
   }, [dark]);
 
-  const run = useCallback(async (action: () => Promise<void>) => {
+  const run = useCallback(async (action: () => Promise<void>, refreshLibrary = true) => {
     if (locking.current) return;
     locking.current = true; setBusy(true); setError('');
-    try { await action(); await refresh(); }
+    try { await action(); if (refreshLibrary) await refresh(); }
     catch (e) { setError(e instanceof Error ? e.message : 'This action could not be saved. Please try again.'); try { await refresh(); } catch { /* Keep the visible snapshot; never clear storage on failure. */ } }
     finally { locking.current = false; setBusy(false); }
   }, [refresh]);
@@ -128,6 +128,7 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
   }, [screen]);
   const session = library.sessions.find(s => s.id === activeId);
   const focused = screen === 'session' && session?.status === 'active' && (session.filter.category ?? category) === 'languages';
+  const reviewingFlashcards = screen === 'session' && session?.status === 'active' && isFlashcardReview(session);
   useEffect(() => { void content.current?.scrollToTop(0); }, [screen, session?.questionStartedAt]);
   const resume = library.sessions.filter(s => {
     if (s.status !== 'active') return false;
@@ -203,10 +204,19 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
     const result = question && answerVocabulary(session, question, id, device.id(), device.now());
     if (result) void run(() => saveSession(result.next, session, result.attempt ? [result.attempt] : []));
   };
-  const moveCard = (index: number) => {
-    if (session && isFlashcardReview(session) && index >= 0 && index < session.queue.length && index !== session.index) {
-      return amend({ index, revealed: false, questionStartedAt: device.now() });
-    }
+  const moveCard = async (index: number) => {
+    if (!session || !isFlashcardReview(session) || index < 0 || index >= session.queue.length || index === session.index) return false;
+    const at = device.now();
+    const next = { ...session, index, revealed: false, questionStartedAt: at, updatedAt: at, revision: session.revision + 1 };
+    let saved = false;
+    await run(async () => {
+      await saveSession(next, session);
+      saved = true;
+      // Publish the committed session without waiting for the subscription to reload the library.
+      setLibrary(current => ({ ...current, sessions: current.sessions.map(value =>
+        value.id === next.id && value.revision === session.revision ? next : value) }));
+    }, false);
+    return saved;
   };
   const submit = (typedAnswer?: string) => {
     if (!session || session.answered) return;
@@ -285,7 +295,7 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
         </button>)}
       </nav>
     </IonFooter>}
-    <IonContent ref={content}><main ref={main} tabIndex={-1} className={`shell ${screen === 'session' ? 'session-shell' : ''}`}>
+    <IonContent ref={content}><main ref={main} tabIndex={-1} className={`shell ${screen === 'session' ? 'session-shell' : ''}${reviewingFlashcards ? ' flashcard-session-shell' : ''}`}>
       {!Capacitor.isNativePlatform() && <PwaStatus studying={screen === 'session'} busy={busy} focused={focused} />}
       {status && <div hidden={focused}>{status}</div>}
       {error && <div className="error-box global-message" role="alert"><strong>Couldn’t complete that action.</strong><p>{error}</p><button onClick={() => ready ? setError('') : window.location.reload()}>{ready ? 'Dismiss' : 'Reload'}</button></div>}

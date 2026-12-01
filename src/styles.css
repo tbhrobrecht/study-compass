@@ -449,11 +449,18 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
   color: var(--hero-ink);
 }
 
-.flashcard-review, .flashcard-overview {
+.flashcard-session-shell {
+  --flashcard-gutter-left: max(clamp(14px, 3.6vw, 48px), env(safe-area-inset-left));
+  --flashcard-gutter-right: max(clamp(14px, 3.6vw, 48px), env(safe-area-inset-right));
+  max-width: none;
+  padding-inline: var(--flashcard-gutter-left) var(--flashcard-gutter-right);
+}
+.flashcard-review { display: grid; gap: 12px; }
+.flashcard-review > :not(.flashcard-stage), .flashcard-overview {
+  width: 100%;
   max-width: 660px;
   margin-inline: auto;
 }
-.flashcard-review { display: grid; gap: 12px; }
 .flashcard-header {
   display: flex;
   align-items: center;
@@ -462,62 +469,44 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
   font-variant-numeric: tabular-nums;
 }
 .flashcard-stage {
-  --paper-start: 24px;
-  --paper-end: 24px;
-  position: relative;
+  display: grid;
+  grid-template-columns: minmax(max(44px, env(safe-area-inset-left)), 1fr) minmax(0, 660px) minmax(max(44px, env(safe-area-inset-right)), 1fr);
   isolation: isolate;
   overflow: hidden;
   overflow: clip;
   padding-block: 4px 20px;
+  margin-inline: calc(-1 * var(--flashcard-gutter-left)) calc(-1 * var(--flashcard-gutter-right));
 }
-.flashcard-paper {
-  border-radius: 20px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-}
-.flashcard-current {
-  position: relative;
-  display: grid;
-  grid-template-rows: auto 1fr auto;
-  min-height: clamp(280px, 51svh, 390px);
-  margin-inline: var(--paper-start) var(--paper-end);
-  padding: clamp(14px, 4vw, 28px) clamp(26px, 6vw, 48px) 16px;
-  box-shadow: 0 10px 24px -16px var(--overlay);
-  transform: translateX(var(--card-x, 0px)) rotate(var(--card-tilt, 0deg));
-  transition: transform 180ms ease-out;
-}
-.flashcard-underneath {
-  position: absolute;
-  inset: 4px var(--paper-end) 20px var(--paper-start);
-  display: grid;
-  place-items: center;
-  padding: 26px;
-  background: var(--soft);
-  transform: translateY(var(--preview-lift, 8px)) scale(.97);
-  transition: transform 180ms ease-out, background-color 180ms ease-out;
-}
-.flashcard-underneath .flashcard-term {
-  opacity: var(--preview-opacity, 0);
-  transform: translateX(var(--preview-x, 0px));
-  transition: transform 180ms ease-out;
-}
-.flashcard-stage[data-motion] .flashcard-underneath { background: var(--surface); }
-.flashcard-stage[data-motion=drag] :is(.flashcard-paper, .flashcard-underneath .flashcard-term) { transition: none; }
-.flashcard-turn, .flashcard-edge, .flashcard-tool {
+.flashcard-turn, .flashcard-edge, .flashcard-tool, .flashcard-surface, .flashcard-content > * {
   touch-action: pan-y;
   touch-action: pan-y pinch-zoom;
 }
+.flashcard-surface { grid-area: 1 / 2; min-width: 0; cursor: pointer; }
+.flashcard-current {
+  --flashcard-height: clamp(210px, calc(100svh - 155px), 440px);
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  block-size: var(--flashcard-height);
+  min-width: 0;
+  padding: clamp(10px, 2svh, 22px) clamp(12px, 4vw, 28px) 14px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: 0 10px 24px -16px var(--overlay);
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
 .flashcard-turn {
   position: absolute;
-  z-index: 1;
   inset: 0;
   width: 100%;
   border: 0;
   border-radius: inherit;
   background: transparent;
-  cursor: pointer;
+  pointer-events: none;
 }
-.flashcard-turn:hover:not(:disabled, [aria-disabled=true]) { background: transparent; }
 .flashcard-turn:focus-visible { outline-offset: -5px; }
 .flashcard-tools {
   display: flex;
@@ -526,7 +515,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
 }
 .flashcard-tool {
   position: relative;
-  z-index: 2;
   flex: none;
   border-color: transparent;
   background: transparent;
@@ -538,30 +526,48 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
   background: var(--accent-surface);
   color: var(--primary);
 }
-.flashcard-content { align-self: center; padding-block: 14px; text-align: center; min-width: 0; }
-.flashcard-term { margin: 0; font-size: clamp(1.75rem, 1.35rem + 2.2vw, 3.15rem); line-height: 1.18; text-align: center; }
+.flashcard-content {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding-block-start: clamp(8px, 3svh, 26px);
+  min-width: 0;
+  text-align: center;
+}
+.flashcard-term {
+  margin: 0;
+  max-block-size: calc(var(--flashcard-height) * .32);
+  overflow: auto;
+  font-size: clamp(1.75rem, 1.35rem + 2.2vw, 3.15rem);
+  line-height: 1.18;
+  text-align: center;
+}
+.flashcard-answer {
+  min-height: 0;
+  overflow: auto;
+  padding-inline: 3px;
+  scrollbar-gutter: stable both-edges;
+}
+.flashcard-content > *:focus-visible { outline-offset: -2px; }
 .flashcard-translation { margin: 12px 0 0; color: var(--primary); font-size: clamp(1.15rem, 1rem + .9vw, 1.7rem); font-weight: 600; }
 .flashcard-answer .vocabulary-details { text-align: start; border-top: 1px solid var(--line); padding-top: 14px; margin-bottom: 0; }
-.flashcard-hint { justify-self: center; color: var(--muted); font-size: .75rem; }
 .flashcard-edge {
-  position: absolute;
-  inset-block: 4px 20px;
-  width: 44px;
-  min-height: 60px;
+  position: relative;
+  z-index: 1;
+  grid-row: 1;
+  inline-size: 44px;
   padding: 0;
   border: 0;
-  background: transparent;
+  background: var(--bg);
   color: transparent;
 }
-.flashcard-edge-start { inset-inline-start: 0; }
-.flashcard-edge-end { inset-inline-end: 0; }
+.flashcard-edge-start { grid-column: 1; justify-self: start; }
+.flashcard-edge-end { grid-column: 3; justify-self: end; }
 .flashcard-edge:disabled { visibility: hidden; }
 .flashcard-edge:focus-visible { color: var(--primary); background: var(--surface); outline-offset: -3px; }
 @media (hover: hover) {
   .flashcard-edge:hover:not(:disabled) { color: var(--primary); background: var(--surface); }
 }
 .flashcard-footer { text-align: center; }
-.flashcard-footer p { margin: 0; }
 .flashcard-overview { gap: 14px; }
 .flashcard-overview label { margin: 0; }
 .flashcard-filters { display: flex; gap: 6px; }
@@ -576,11 +582,3 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
 .flashcard-list button > span { min-width: 0; display: grid; gap: 3px; }
 .flashcard-list ion-icon { color: var(--primary); }
 .flashcard-list button[aria-current=true] { border-color: var(--primary); }
-@media (max-width: 540px) {
-  .flashcard-stage {
-    --paper-start: max(24px, env(safe-area-inset-left));
-    --paper-end: max(24px, env(safe-area-inset-right));
-    margin-left: calc(-1 * max(clamp(14px, 3.6vw, 48px), env(safe-area-inset-left)));
-    margin-right: calc(-1 * max(clamp(14px, 3.6vw, 48px), env(safe-area-inset-right)));
-  }
-}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { IonIcon } from '@ionic/react';
 import { arrowBackOutline, bookmark, bookmarkOutline, chevronBackOutline, chevronForwardOutline, layersOutline } from 'ionicons/icons';
 import type { Card, Item, Library, Session } from '../domain/model';
@@ -7,14 +7,82 @@ import { groupForDeck } from '../domain/categories';
 import { FlashcardSpeaker } from './Pronunciation';
 import { VocabularyDetails } from './VocabularyDetails';
 
-const slideDuration = 180;
 type View = { kind: 'review' | 'overview' } | { kind: 'preview'; index: number; revealed: boolean };
-type Drag = { x: number; direction: -1 | 1; phase: 'drag' | 'leave' };
-type Gesture = { id: number; x: number; y: number; axis?: 'horizontal' | 'vertical' };
+type Direction = -1 | 1;
+type MoveCard = (index: number) => boolean | Promise<boolean>;
+type Gesture = {
+  id: number; x: number; y: number; started: number; base: number;
+  axis?: 'horizontal' | 'vertical';
+};
+
+const translate = (x: number) => `translate3d(${x}px, 0, 0)`;
+
+function useCardMotion(index: number) {
+  const paper = useRef<HTMLElement>(null);
+  const prompt = useRef<HTMLHeadingElement>(null);
+  const answer = useRef<HTMLDivElement>(null);
+  const offset = useRef(0);
+  const frame = useRef(0);
+  const animation = useRef<Animation | null>(null);
+  const previous = useRef(index);
+  const gestureRef = useRef<Gesture | null>(null);
+  const preference = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
+
+  const draw = useCallback((x: number) => {
+    offset.current = x;
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      if (paper.current) paper.current.style.transform = translate(offset.current);
+    });
+  }, []);
+
+  const stop = useCallback(() => {
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    animation.current?.cancel();
+    animation.current = null;
+  }, []);
+
+  const settle = useCallback((from: number, entering = false) => {
+    stop();
+    offset.current = 0;
+    const element = paper.current;
+    if (!element) return;
+    element.style.transform = '';
+    if (!from || preference.matches || typeof element.animate !== 'function') return;
+    animation.current = element.animate(
+      [{ transform: translate(from), opacity: entering ? 0.88 : 1 }, { transform: translate(0), opacity: 1 }],
+      { duration: 135, easing: 'ease-out' },
+    );
+  }, [preference, stop]);
+
+  const interrupt = () => {
+    // Capture the current composited position once, at gesture start.
+    const element = paper.current!;
+    const transform = animation.current?.playState === 'running' ? getComputedStyle(element).transform : null;
+    const x = transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m41 : offset.current;
+    stop();
+    offset.current = x;
+    element.style.transform = translate(x);
+    return x;
+  };
+
+  useLayoutEffect(() => {
+    if (previous.current === index) return;
+    const direction = index > previous.current ? 1 : -1;
+    previous.current = index;
+    if (prompt.current) prompt.current.scrollTop = 0;
+    if (answer.current) answer.current.scrollTop = 0;
+    if (!gestureRef.current) settle(26 * direction, true);
+  }, [index, settle]);
+  useEffect(() => stop, [stop]);
+  return { paper, prompt, answer, gestureRef, offset, draw, settle, interrupt, preference };
+}
 
 function CardStack({ cards, index, revealed, session, library, busy, onMove, onReveal, onBookmark }: {
   cards: (Card | undefined)[]; index: number; revealed: boolean; session: Session; library: Library; busy: boolean;
-  onMove: (index: number) => void | Promise<void>; onReveal: () => void; onBookmark: (item: Item) => void;
+  onMove: MoveCard; onReveal: () => void; onBookmark: (item: Item) => void;
 }) {
   const card = cards[index]!;
   const sides = cardSides(card, session.exercise);
@@ -22,26 +90,27 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
   const marked = library.bookmarks.some(entry => entry.id === card.id);
   const titleId = useId();
   const answerId = useId();
-  const [drag, setDrag] = useState<Drag | null>(null);
-  const gesture = useRef<Gesture | null>(null);
-  const suppressClick = useRef(false);
-  const moving = useRef(false);
-  const timer = useRef<number | undefined>(undefined);
-  const motionPreference = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const [moves, setMoves] = useState<Direction[]>([]);
+  const saving = useRef(false);
+  const { paper, prompt, answer, gestureRef, offset, draw, settle, interrupt, preference } = useCardMotion(index);
 
-  const move = useCallback((direction: -1 | 1) => {
-    const next = index + direction;
-    if (busy || moving.current || !cards[next]) return;
-    moving.current = true;
+  const requestMove = useCallback((direction: Direction) => {
+    setMoves(queue => [...queue, direction]);
+  }, []);
+
+  useEffect(() => {
+    if (busy || saving.current || !moves.length) return;
+    saving.current = true;
+    const next = index + moves[0];
+    // Drain in order using the latest persisted index. Animation never holds the queue.
     const commit = async () => {
-      try { await onMove(next); }
-      finally { moving.current = false; setDrag(null); }
+      const updated = !!cards[next] && await onMove(next);
+      if (!updated && !gestureRef.current) settle(offset.current);
+      saving.current = false;
+      setMoves(queue => queue.slice(1));
     };
-    if (motionPreference.matches) { void commit(); return; }
-    setDrag({ x: 0, direction, phase: 'leave' });
-    timer.current = window.setTimeout(() => { void commit(); }, slideDuration);
-  }, [busy, cards, index, motionPreference, onMove]);
+    void commit();
+  }, [busy, cards, gestureRef, index, moves, offset, onMove, settle]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -49,103 +118,101 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
         || (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select, dialog')))) return;
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
-      if (!event.repeat) move(event.key === 'ArrowLeft' ? -1 : 1);
+      if (!event.repeat) requestMove(event.key === 'ArrowLeft' ? -1 : 1);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [move]);
+  }, [requestMove]);
 
-  const onPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
-    const start = gesture.current;
+  const onPointerMove = (event: PointerEvent<HTMLElement>) => {
+    const start = gestureRef.current;
     if (!start || start.id !== event.pointerId) return;
     const x = event.clientX - start.x, y = event.clientY - start.y;
-    if (!start.axis && Math.max(Math.abs(x), Math.abs(y)) >= 8) {
-      start.axis = Math.abs(x) > Math.abs(y) * 1.15 ? 'horizontal' : 'vertical';
-      suppressClick.current = true;
-      if (start.axis === 'horizontal') event.currentTarget.setPointerCapture(event.pointerId);
+    let axis = start.axis;
+    if (!axis && Math.hypot(x, y) >= 8) {
+      axis = Math.abs(x) > Math.abs(y) * 1.15 ? 'horizontal' : 'vertical';
+      gestureRef.current = { ...start, axis };
+      if (axis === 'horizontal') event.currentTarget.setPointerCapture(event.pointerId);
     }
-    if (start.axis !== 'horizontal' || motionPreference.matches) return;
+    if (axis !== 'horizontal' || preference.matches) return;
     const direction = x < 0 ? 1 : -1;
-    const offset = cards[index + direction] ? x : x * 0.18;
-    setDrag({ x: offset, direction, phase: 'drag' });
+    draw(start.base + (cards[index + direction] || moves.length ? x : x * 0.18));
   };
 
-  const endGesture = (event: PointerEvent<HTMLButtonElement>, cancelled = false) => {
-    const start = gesture.current;
+  const endGesture = (event: PointerEvent<HTMLElement>, cancelled = false) => {
+    const start = gestureRef.current;
     if (!start || start.id !== event.pointerId) return;
-    gesture.current = null;
-    if (cancelled) suppressClick.current = true;
+    gestureRef.current = null;
     const x = event.clientX - start.x;
-    const direction = x < 0 ? 1 : -1;
-    if (!cancelled && start.axis === 'horizontal' && Math.abs(x) >= Math.min(85, event.currentTarget.clientWidth * 0.23) && cards[index + direction]) {
-      move(direction);
+    const distance = Math.abs(x);
+    const quick = distance >= 32 && distance / Math.max(1, event.timeStamp - start.started) >= 0.45;
+    if (!cancelled && start.axis === 'horizontal'
+      && (distance >= Math.min(68, event.currentTarget.clientWidth * 0.22) || quick)) {
+      requestMove(x < 0 ? 1 : -1);
     } else {
-      setDrag(null);
+      settle(offset.current);
+      // Only a pointer that stayed on the card can turn it. A native scroll cancels the pointer.
+      if (!cancelled && !start.axis && !locked && Math.hypot(x, event.clientY - start.y) < 8 && !isTool(event.target)) onReveal();
     }
   };
 
-  const underneath = drag && cards[index + drag.direction];
-  const preview = underneath && cardSides(underneath, session.exercise).prompt;
-  const motion = drag ? {
-    '--card-x': drag.phase === 'leave' ? `${drag.direction * -115}%` : `${drag.x}px`,
-    '--preview-lift': drag.phase === 'leave' ? '0px' : `${Math.max(0, 10 - Math.abs(drag.x) / 10)}px`,
-    '--preview-x': drag.phase === 'leave' ? '0px' : `${drag.direction * Math.max(0, 75 - Math.abs(drag.x) / 3)}px`,
-    '--preview-opacity': drag.phase === 'leave' ? 1 : Math.min(1, Math.abs(drag.x) / 54),
-    '--card-tilt': drag.phase === 'leave' ? `${drag.direction * -5}deg` : `${Math.max(-5, Math.min(5, drag.x / 34))}deg`,
-  } as CSSProperties : undefined;
-  const locked = busy || drag?.phase === 'leave';
-
-  return <div className="flashcard-stage" data-motion={drag?.phase} style={motion}>
-    <div className="flashcard-paper flashcard-underneath" aria-hidden="true">
-      {preview && <p className="flashcard-term preserve">{preview}</p>}
-    </div>
-    <article className="flashcard-paper flashcard-current" data-revealed={revealed}>
-      <button className="flashcard-turn" aria-label={revealed ? 'Hide translation' : 'Show translation'}
-        aria-describedby={titleId} aria-controls={answerId} aria-expanded={revealed} aria-disabled={locked || undefined}
-        onPointerDown={event => {
-          if (busy || moving.current || !event.isPrimary || event.button !== 0) return;
-          suppressClick.current = false;
-          gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
-        }}
-        onPointerMove={onPointerMove} onPointerUp={endGesture}
-        onPointerCancel={event => endGesture(event, true)} onLostPointerCapture={event => endGesture(event, true)}
-        onClick={event => {
-          if (!locked && !moving.current && (event.detail === 0 || !suppressClick.current)) onReveal();
-          suppressClick.current = false;
-        }} />
-      <div className="flashcard-tools">
-        {language && <FlashcardSpeaker term={{ text: card.term, locale: language.targetLocale }}
-          autoPrompt={library.settings[0]?.autoPronounce ? { text: sides.prompt, locale: language[sides.promptSide] } : undefined}
-          disabled={locked} />}
-        <button className={`flashcard-tool icon-button ${marked ? 'is-bookmarked' : ''}`}
-          aria-label={marked ? 'Remove bookmark' : 'Bookmark flashcard'} aria-pressed={marked}
-          disabled={locked} onClick={() => onBookmark(card)}>
-          <IonIcon icon={marked ? bookmark : bookmarkOutline} aria-hidden="true" />
-        </button>
-      </div>
-      <div className="flashcard-content">
-        <h1 id={titleId} className="flashcard-term question-text preserve" lang={language?.[sides.promptSide]}>{sides.prompt}</h1>
-        <div id={answerId} className="flashcard-answer" hidden={!revealed}>
-          {revealed && <>
-            <p className="flashcard-translation preserve" lang={language?.[sides.answerSide]}>{sides.answer}</p>
-            <VocabularyDetails metadata={card.metadata} />
-            {card.formula && <pre className="formula">{card.formula}</pre>}
-          </>}
+  const isTool = (target: EventTarget | null) => target instanceof Element && !!target.closest('.flashcard-tool');
+  const locked = busy || moves.length > 0;
+  return <div className="flashcard-stage">
+    <div className="flashcard-surface"
+      onPointerDown={event => {
+        if (!event.isPrimary || event.button !== 0 || isTool(event.target)) return;
+        gestureRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY,
+          started: event.timeStamp, base: interrupt() };
+      }}
+      onPointerMove={onPointerMove} onPointerUp={endGesture}
+      onPointerCancel={event => endGesture(event, true)}
+      onLostPointerCapture={event => {
+        // A touch first captures its hit-tested child. Transferring that capture here also bubbles a loss event.
+        if (event.target === event.currentTarget) endGesture(event, true);
+      }}
+      onPointerLeave={event => {
+        if (event.pointerType === 'mouse' && gestureRef.current?.axis !== 'horizontal') endGesture(event, true);
+      }}>
+      <article ref={paper} className="flashcard-current" data-revealed={revealed}>
+        <button className="flashcard-turn" aria-label={revealed ? 'Hide translation' : 'Show translation'}
+          aria-describedby={titleId} aria-controls={answerId} aria-expanded={revealed} aria-disabled={locked || undefined}
+          onClick={() => { if (!locked) onReveal(); }} />
+        <div className="flashcard-tools">
+          {language && <FlashcardSpeaker key={card.id} term={{ text: card.term, locale: language.targetLocale }}
+            autoPrompt={library.settings[0]?.autoPronounce ? { text: sides.prompt, locale: language[sides.promptSide] } : undefined}
+            disabled={locked} />}
+          <button className={`flashcard-tool icon-button ${marked ? 'is-bookmarked' : ''}`}
+            aria-label={marked ? 'Remove bookmark' : 'Bookmark flashcard'} aria-pressed={marked}
+            disabled={locked} onClick={() => onBookmark(card)}>
+            <IonIcon icon={marked ? bookmark : bookmarkOutline} aria-hidden="true" />
+          </button>
         </div>
-      </div>
-      <span className="flashcard-hint" aria-hidden="true">{revealed ? 'Tap to hide' : 'Tap to reveal'}</span>
-    </article>
-    <button className="flashcard-edge flashcard-edge-start" aria-label="Previous flashcard" disabled={locked || !cards[index - 1]} onClick={() => move(-1)}>
+        <div className="flashcard-content">
+          <h1 ref={prompt} id={titleId} className="flashcard-term question-text preserve" lang={language?.[sides.promptSide]} tabIndex={0}>{sides.prompt}</h1>
+          <div ref={answer} id={answerId} className="flashcard-answer" hidden={!revealed} tabIndex={revealed ? 0 : undefined}>
+            {revealed && <>
+              <p className="flashcard-translation preserve" lang={language?.[sides.answerSide]}>{sides.answer}</p>
+              <VocabularyDetails metadata={card.metadata} />
+              {card.formula && <pre className="formula">{card.formula}</pre>}
+            </>}
+          </div>
+        </div>
+      </article>
+    </div>
+    <button className="flashcard-edge flashcard-edge-start" aria-label="Previous flashcard"
+      disabled={!cards[index - 1] && !moves.length} onClick={() => requestMove(-1)}>
       <IonIcon icon={chevronBackOutline} aria-hidden="true" />
     </button>
-    <button className="flashcard-edge flashcard-edge-end" aria-label="Next flashcard" disabled={locked || !cards[index + 1]} onClick={() => move(1)}>
+    <button className="flashcard-edge flashcard-edge-end" aria-label="Next flashcard"
+      disabled={!cards[index + 1] && !moves.length} onClick={() => requestMove(1)}>
       <IonIcon icon={chevronForwardOutline} aria-hidden="true" />
     </button>
   </div>;
 }
 
 export function FlashcardReview({ session, library, busy, onMove, onReveal, onBookmark, onExit }: {
-  session: Session; library: Library; busy: boolean; onMove: (index: number) => void | Promise<void>;
+  session: Session; library: Library; busy: boolean; onMove: MoveCard;
   onReveal: () => void; onBookmark: (item: Item) => void; onExit: () => void;
 }) {
   const [view, setView] = useState<View>({ kind: 'review' });
@@ -204,13 +271,12 @@ export function FlashcardReview({ session, library, busy, onMove, onReveal, onBo
       <span className="meta" aria-live="polite">{index + 1} of {cards.length}</span>
     </div>
     <progress aria-label="Session progress" value={index + 1} max={cards.length} />
-    {cards[index] ? <CardStack key={`${view.kind}:${index}:${cards[index].id}`} cards={cards} index={index} revealed={revealed}
+    {cards[index] ? <CardStack key={view.kind} cards={cards} index={index} revealed={revealed}
       session={session} library={library} busy={busy} onBookmark={onBookmark}
-      onMove={view.kind === 'preview' ? index => setView({ kind: 'preview', index, revealed: false }) : onMove}
+      onMove={view.kind === 'preview' ? index => { setView({ kind: 'preview', index, revealed: false }); return true; } : onMove}
       onReveal={view.kind === 'preview' ? () => setView({ ...view, revealed: !revealed }) : onReveal} />
       : <p role="status">Material unavailable</p>}
     {view.kind === 'review' && <div className="flashcard-footer">
-      {cards.length > 1 && <p className="meta">Swipe or tap an edge to browse</p>}
       <button className="text-button" disabled={busy} onClick={showOverview}><IonIcon icon={layersOutline} aria-hidden="true" /> All flashcards</button>
     </div>}
   </section>;

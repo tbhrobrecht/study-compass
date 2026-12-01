@@ -6,6 +6,8 @@ import { offlineHost } from './offline-host';
 const mainNav = (page: Page, name: string) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click();
 const category = (page: Page, name: string) => page.getByRole('navigation', { name: 'Learning category' }).getByRole('button', { name, exact: true }).click();
 
+const flashcardSurface = (page: Page) => page.locator('.flashcard-surface');
+
 async function addLanguage(page: Page) {
   await mainNav(page, 'Library');
   await category(page, 'Languages');
@@ -98,7 +100,7 @@ test('pronounces the original term once per tap or long press and stops when lea
   expect(await events()).toHaveLength(5);
   await expect(page.getByRole('button', { name: 'Show translation' })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByText('Bonjour', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Show translation' }).click();
+  await flashcardSurface(page).click();
   await expect(page.getByRole('heading', { name: 'Hello' })).toBeVisible();
   await expect(page.locator('.flashcard-translation')).toHaveText('Bonjour');
   await speaker.press('Shift+Enter');
@@ -116,11 +118,11 @@ test('language flashcards stay usable without browser speech or recall ratings',
   await mainNav(page, 'Study');
   await page.getByRole('button', { name: /^Flashcards/ }).click();
   await expect(page.getByRole('button', { name: 'Pronounce term' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Show translation' }).click();
+  await flashcardSurface(page).click();
   await expect(page.locator('.question-text')).toHaveText('Bonjour');
   await expect(page.locator('.flashcard-translation')).toHaveText('Hello');
   await expect(page.getByRole('button', { name: 'Good', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Hide translation' }).click();
+  await flashcardSurface(page).click();
   await expect(page.locator('.question-text')).toHaveText('Bonjour');
 });
 
@@ -188,7 +190,8 @@ test('navigates the card stack by swipe, edge tap and keyboard without revealing
   const first = await heading.innerText();
   const card = page.getByRole('button', { name: 'Show translation' });
   const stage = page.locator('.flashcard-stage');
-  const bounds = (await card.boundingBox())!;
+  const surface = flashcardSurface(page);
+  const bounds = (await surface.boundingBox())!;
   const x = Math.round(bounds.x + bounds.width * .72), y = Math.round(bounds.y + bounds.height * .55);
   const touch = browserName === 'chromium' && test.info().project.name === 'mobile-chromium' ? await context.newCDPSession(page) : null;
   const start = async () => {
@@ -206,15 +209,14 @@ test('navigates the card stack by swipe, edge tap and keyboard without revealing
   await start();
   await drag(-18, 0);
   await release();
-  await expect(stage).not.toHaveAttribute('data-motion', 'drag');
+  await expect(stage.locator('.flashcard-current')).not.toHaveAttribute('style', /translate3d\(-18/);
   await expect(heading).toHaveText(first);
   await expect(card).toHaveAttribute('aria-expanded', 'false');
   await start();
   await drag(-40, 0);
   await drag(-110, 0);
-  await expect(stage).toHaveAttribute('data-motion', 'drag');
-  await expect(stage.locator('.flashcard-underneath .flashcard-term')).not.toHaveText(first);
-  await expect(stage.locator('.flashcard-underneath .flashcard-term')).not.toBeEmpty();
+  await expect(stage.locator('.flashcard-current')).toHaveAttribute('style', /translate3d\(-[0-9.]+px/);
+  await expect(heading).toHaveText(first);
   await release();
   await expect(heading).not.toHaveText(first);
   await expect(card).toHaveAttribute('aria-expanded', 'false');
@@ -233,9 +235,39 @@ test('navigates the card stack by swipe, edge tap and keyboard without revealing
   if (test.info().project.name.startsWith('mobile')) await next.tap({ position: { x: 4, y: 30 } });
   else await next.click({ position: { x: 4, y: 30 } });
   await expect(heading).not.toHaveText(first);
-  await expect(stage).not.toHaveAttribute('data-motion', 'leave');
+  await expect.poll(() => stage.locator('.flashcard-current').evaluate(el => el.getAnimations().filter(a => a.playState === 'running').length)).toBe(0);
   await previous.click();
   await expect(heading).toHaveText(first);
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  if (touch) {
+    await start();
+    await drag(-95, 0);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await expect(heading).toHaveText(first);
+    await expect(card).toHaveAttribute('aria-expanded', 'false');
+  }
+  // Start the next swipes from the same surface even if the departing paper is still translated.
+  for (let swipe = 0; swipe < 2; swipe++) {
+    await start();
+    await drag(-82, 0);
+    await release();
+  }
+  await expect(page.getByText('3 of 4', { exact: true })).toBeVisible();
+  await expect(card).toHaveAttribute('aria-expanded', 'false');
+  // Exercise the fixed screen edges in landscape with several inputs before the animation finishes.
+  await page.setViewportSize({ width: 844, height: 390 });
+  const edgeBox = (await previous.boundingBox())!;
+  expect(edgeBox.x).toBe(0);
+  const edgeY = edgeBox.y + edgeBox.height / 2;
+  for (let tap = 0; tap < 2; tap++) {
+    if (test.info().project.name.startsWith('mobile')) await page.touchscreen.tap(6, edgeY);
+    else await page.mouse.click(6, edgeY);
+  }
+  await expect(page.getByText('1 of 4', { exact: true })).toBeVisible();
+  await expect(heading).toHaveText(first);
+  await page.reload();
+  await expect(page.getByText('1 of 4', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /Previous card|Next card/ })).toHaveCount(0);
 });
 
@@ -248,7 +280,7 @@ test('preserves overview filters and the saved review position without scoring',
   const first = await heading.innerText();
   const peek = first === 'Merci' ? { term: 'Oui', definition: 'Yes' } : { term: 'Merci', definition: 'Thank you' };
   const reveal = page.getByRole('button', { name: 'Show translation' });
-  await reveal.click();
+  await flashcardSurface(page).click();
   await expect(page.getByRole('button', { name: 'Hide translation' })).toBeVisible();
   await page.getByRole('button', { name: 'All flashcards', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'All flashcards' })).toBeVisible();
@@ -284,6 +316,42 @@ test('preserves overview filters and the saved review position without scoring',
   await page.getByRole('button', { name: 'Save & leave' }).click();
   await mainNav(page, 'Progress');
   await expect(page.getByText('Your first review will appear here.')).toBeVisible();
+});
+
+test('holds the card and term in place while long content scrolls at different viewport sizes', async ({ page }) => {
+  await page.goto('/');
+  await addLanguage(page);
+  const longTerm = 'Une expression très longue '.repeat(20).trim();
+  const longDefinition = 'A lengthy explanation with enough text to require scrolling. '.repeat(55).trim();
+  await page.getByLabel('Choose Excel or CSV file').setInputFiles({ name: 'long-card.csv', mimeType: 'text/csv',
+    buffer: Buffer.from(`term,definition,Example Sentence\n${longTerm},${longDefinition},Last example sentence\n`) });
+  await page.getByRole('button', { name: 'Import 1 new items' }).click();
+  await expect(page.getByText('Imported 1 new items. Existing progress preserved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Flashcards for Greetings' }).click();
+  await page.getByRole('button', { name: 'All flashcards', exact: true }).click();
+  await page.getByRole('button', { name: /^Open Une expression/ }).click();
+  expect(await page.getByText('Tap to reveal', { exact: true }).count()).toBe(0);
+  const paper = page.locator('.flashcard-current');
+  const term = paper.getByRole('heading', { level: 1 });
+  const answer = paper.locator('.flashcard-answer');
+  const measure = async () => ({ card: await paper.boundingBox(), term: await term.boundingBox() });
+  for (const viewport of [{ width: 320, height: 700 }, { width: 844, height: 390 }, { width: 768, height: 1024 },
+    { width: 1024, height: 768 }, { width: 1280, height: 900 }]) {
+    await page.setViewportSize(viewport);
+    const front = await measure();
+    await page.getByRole('button', { name: 'Show translation' }).press('Enter');
+    await expect(answer).toBeVisible();
+    expect(await measure()).toEqual(front);
+    expect(await term.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    expect(await answer.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    await answer.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    expect(await answer.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await expect(answer.getByText('Last example sentence')).toBeInViewport();
+    await page.getByRole('button', { name: 'Hide translation' }).press('Enter');
+    await expect(answer).toBeHidden();
+    expect(await measure()).toEqual(front);
+    expect(await page.locator('.shell').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
 });
 
 test('uploads an HSK workbook before creating a learning set and preserves its language columns', async ({ page, context, browserName }) => {
@@ -345,7 +413,7 @@ test('uploads an HSK workbook before creating a learning set and preserves its l
   await page.getByRole('button', { name: /^Flashcards/ }).click();
   await expect(page.locator('.question-text')).toHaveText('To study');
   await expect(page.locator('.vocabulary-details')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Show translation' }).click();
+  await flashcardSurface(page).click();
   await expect(page.getByText('学习', { exact: true })).toBeVisible();
   await expect(page.getByText('xué xí', { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 320, height: 844 });
