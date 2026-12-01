@@ -476,13 +476,26 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
   overflow: clip;
   padding-block: 4px 20px;
   margin-inline: calc(-1 * var(--flashcard-gutter-left)) calc(-1 * var(--flashcard-gutter-right));
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
 }
-.flashcard-turn, .flashcard-edge, .flashcard-tool, .flashcard-surface, .flashcard-content > * {
+.flashcard-stage, .flashcard-turn, .flashcard-edge, .flashcard-tool, .flashcard-content > * {
   touch-action: pan-y;
   touch-action: pan-y pinch-zoom;
 }
-.flashcard-surface { grid-area: 1 / 2; min-width: 0; cursor: pointer; }
-.flashcard-current {
+.flashcard-surface { grid-area: 1 / 2; position: relative; z-index: 1; min-width: 0; }
+.flashcard-surface[data-has-neighbor]::before {
+  content: '';
+  position: absolute;
+  inset: auto 8px -6px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 0 0 18px 18px;
+  background: var(--surface);
+  pointer-events: none;
+}
+.flashcard-paper {
   --flashcard-height: clamp(210px, calc(100svh - 155px), 440px);
   position: relative;
   display: grid;
@@ -494,10 +507,13 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
   border-radius: 20px;
   background: var(--surface);
   box-shadow: 0 10px 24px -16px var(--overlay);
-  cursor: pointer;
-  -webkit-user-select: none;
-  user-select: none;
 }
+.flashcard-preview, .flashcard-departures, .flashcard-departing { position: absolute; inset: 0; pointer-events: none; }
+.flashcard-preview { display: none; }
+.flashcard-preview-tools { block-size: 44px; }
+.flashcard-departures { z-index: 1; }
+.flashcard-surface[data-drag-direction=next] .flashcard-preview-next,
+.flashcard-surface[data-drag-direction=previous] .flashcard-preview-previous { display: grid; }
 .flashcard-turn {
   position: absolute;
   inset: 0;
@@ -537,7 +553,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
   margin: 0;
   max-block-size: calc(var(--flashcard-height) * .32);
   overflow: auto;
+  color: var(--ink);
   font-size: clamp(1.75rem, 1.35rem + 2.2vw, 3.15rem);
+  font-weight: 700;
+  letter-spacing: -.025em;
   line-height: 1.18;
   text-align: center;
 }
@@ -552,7 +571,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
 .flashcard-answer .vocabulary-details { text-align: start; border-top: 1px solid var(--line); padding-top: 14px; margin-bottom: 0; }
 .flashcard-edge {
   position: relative;
-  z-index: 1;
   grid-row: 1;
   inline-size: 44px;
   padding: 0;
