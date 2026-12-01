@@ -139,7 +139,7 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
   const saveSession = async (next: Session, previous: Session, attempts: Attempt[] = []) => storage.commitSession(next, previous.revision, attempts);
   const amend = (patch: Partial<Session>) => {
     if (!session) return;
-    void run(() => saveSession({ ...session, ...patch, updatedAt: device.now(), revision: session.revision + 1 }, session));
+    return run(() => saveSession({ ...session, ...patch, updatedAt: device.now(), revision: session.revision + 1 }, session));
   };
   const makeAttempt = useCallback((s: Session, item: Item, selected: AnswerId[], recall: Attempt['recall'] = null, typedAnswer?: string): Attempt => {
     const at = device.now();
@@ -205,7 +205,7 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
   };
   const moveCard = (index: number) => {
     if (session && isFlashcardReview(session) && index >= 0 && index < session.queue.length && index !== session.index) {
-      amend({ index, revealed: false, questionStartedAt: device.now() });
+      return amend({ index, revealed: false, questionStartedAt: device.now() });
     }
   };
   const submit = (typedAnswer?: string) => {
