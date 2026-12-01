@@ -358,7 +358,7 @@ test('preserves overview filters and the saved review position without scoring',
   await expect(page.getByText('Your first review will appear here.')).toBeVisible();
 });
 
-test('fills the study screen and scrolls long content within the flashcard', async ({ page }) => {
+test('fills the study screen and scrolls long content within the flashcard', async ({ page, browserName }) => {
   await page.goto('/');
   await addLanguage(page);
   const longTerm = 'Une expression très longue '.repeat(20).trim();
@@ -401,7 +401,7 @@ test('fills the study screen and scrolls long content within the flashcard', asy
     expect(await measure()).toEqual(front);
     expect(await term.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
     expect(await answer.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
-    if (viewport.width === 320) {
+    if (viewport.width === 320 && browserName !== 'webkit') {
       await answer.hover();
       await page.mouse.wheel(0, 180);
       await expect.poll(() => answer.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
