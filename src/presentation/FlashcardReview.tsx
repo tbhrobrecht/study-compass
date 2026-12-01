@@ -14,19 +14,33 @@ type Gesture = {
   id: number; x: number; y: number; started: number; base: number;
   axis?: 'horizontal' | 'vertical';
 };
+type Departure = { next: number; card: HTMLElement; from: number; to: number; scrollTops: number[] };
 
 const translate = (x: number) => `translate3d(${x}px, 0, 0)`;
 
 function useCardMotion(index: number) {
+  const surface = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLElement>(null);
   const prompt = useRef<HTMLHeadingElement>(null);
   const answer = useRef<HTMLDivElement>(null);
+  const departureLayer = useRef<HTMLDivElement>(null);
+  const departure = useRef<Departure | null>(null);
   const offset = useRef(0);
   const frame = useRef(0);
   const animation = useRef<Animation | null>(null);
+  const flight = useRef<Animation | null>(null);
   const previous = useRef(index);
   const gestureRef = useRef<Gesture | null>(null);
   const preference = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
+
+  const showPreview = useCallback((x: number) => {
+    const data = surface.current?.dataset;
+    if (!data) return;
+    const direction = x < 0 ? 'next' : x > 0 ? 'previous' : undefined;
+    if (data.dragDirection === direction) return;
+    if (direction) data.dragDirection = direction;
+    else delete data.dragDirection;
+  }, []);
 
   const draw = useCallback((x: number) => {
     offset.current = x;
@@ -34,8 +48,9 @@ function useCardMotion(index: number) {
     frame.current = requestAnimationFrame(() => {
       frame.current = 0;
       if (paper.current) paper.current.style.transform = translate(offset.current);
+      showPreview(offset.current);
     });
-  }, []);
+  }, [showPreview]);
 
   const stop = useCallback(() => {
     cancelAnimationFrame(frame.current);
@@ -44,40 +59,85 @@ function useCardMotion(index: number) {
     animation.current = null;
   }, []);
 
-  const settle = useCallback((from: number, entering = false) => {
+  const settle = useCallback((from: number) => {
     stop();
     offset.current = 0;
     const element = paper.current;
     if (!element) return;
     element.style.transform = '';
-    if (!from || preference.matches || typeof element.animate !== 'function') return;
+    if (!from || preference.matches || typeof element.animate !== 'function') {
+      showPreview(0);
+      return;
+    }
+    showPreview(from);
     animation.current = element.animate(
-      [{ transform: translate(from), opacity: entering ? 0.88 : 1 }, { transform: translate(0), opacity: 1 }],
-      { duration: 135, easing: 'ease-out' },
+      [{ transform: translate(from) }, { transform: translate(0) }],
+      { duration: 155, easing: 'ease-out' },
     );
-  }, [preference, stop]);
+    animation.current.onfinish = () => showPreview(0);
+  }, [preference, showPreview, stop]);
 
-  const interrupt = () => {
+  const clearFlight = useCallback(() => {
+    flight.current?.cancel();
+    flight.current = null;
+    departureLayer.current?.replaceChildren();
+  }, []);
+
+  const interrupt = useCallback(() => {
     // Capture the current composited position once, at gesture start.
     const element = paper.current!;
     const transform = animation.current?.playState === 'running' ? getComputedStyle(element).transform : null;
     const x = transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m41 : offset.current;
+    clearFlight();
     stop();
     offset.current = x;
     element.style.transform = translate(x);
     return x;
-  };
+  }, [clearFlight, stop]);
+
+  const prepareDeparture = useCallback((next: number, direction: Direction) => {
+    const active = paper.current;
+    const surfaceBounds = surface.current?.getBoundingClientRect();
+    const stage = surface.current?.parentElement?.getBoundingClientRect();
+    if (!active || !surfaceBounds || !stage || preference.matches || gestureRef.current?.axis === 'horizontal') return;
+    // Keep the outgoing face as a decorative snapshot once persistence makes the new card active.
+    const card = active.cloneNode(true) as HTMLElement;
+    card.classList.replace('flashcard-current', 'flashcard-departing');
+    card.querySelectorAll('[id]').forEach(element => element.removeAttribute('id'));
+    card.querySelector('.question-text')?.classList.remove('question-text');
+    const to = direction === 1 ? stage.left - surfaceBounds.right : stage.right - surfaceBounds.left;
+    const scrollTops = [prompt.current?.scrollTop ?? 0, answer.current?.scrollTop ?? 0];
+    departure.current = { next, card, from: offset.current, to, scrollTops };
+  }, [preference]);
+
+  const abandonDeparture = useCallback(() => { departure.current = null; }, []);
 
   useLayoutEffect(() => {
     if (previous.current === index) return;
-    const direction = index > previous.current ? 1 : -1;
     previous.current = index;
+    const snapshot = departure.current;
+    departure.current = null;
     if (prompt.current) prompt.current.scrollTop = 0;
     if (answer.current) answer.current.scrollTop = 0;
-    if (!gestureRef.current) settle(26 * direction, true);
-  }, [index, settle]);
-  useEffect(() => stop, [stop]);
-  return { paper, prompt, answer, gestureRef, offset, draw, settle, interrupt, preference };
+    if (gestureRef.current?.axis === 'horizontal') return;
+    settle(0);
+    clearFlight();
+    if (!snapshot || snapshot.next !== index || !departureLayer.current || preference.matches ||
+      typeof snapshot.card.animate !== 'function') return;
+    const { card, from, to, scrollTops } = snapshot;
+    departureLayer.current.append(card);
+    card.querySelectorAll('.flashcard-term, .flashcard-answer').forEach((element, position) => {
+      element.scrollTop = scrollTops[position];
+    });
+    flight.current = card.animate(
+      [{ transform: translate(from) }, { transform: translate(to + Math.sign(to) * 28) }],
+      { duration: 180, easing: 'ease-out', fill: 'forwards' },
+    );
+    flight.current.onfinish = () => { card.remove(); flight.current = null; };
+  }, [clearFlight, index, preference, settle]);
+  useEffect(() => () => { stop(); clearFlight(); }, [clearFlight, stop]);
+  return { surface, paper, prompt, answer, departureLayer, gestureRef, offset, draw, settle, interrupt, preference,
+    prepareDeparture, abandonDeparture };
 }
 
 function CardStack({ cards, index, revealed, session, library, busy, onMove, onReveal, onBookmark }: {
@@ -92,7 +152,8 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
   const answerId = useId();
   const [moves, setMoves] = useState<Direction[]>([]);
   const saving = useRef(false);
-  const { paper, prompt, answer, gestureRef, offset, draw, settle, interrupt, preference } = useCardMotion(index);
+  const { surface, paper, prompt, answer, departureLayer, gestureRef, offset, draw, settle, interrupt, preference,
+    prepareDeparture, abandonDeparture } = useCardMotion(index);
 
   const requestMove = useCallback((direction: Direction) => {
     setMoves(queue => [...queue, direction]);
@@ -101,16 +162,21 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
   useEffect(() => {
     if (busy || saving.current || !moves.length) return;
     saving.current = true;
-    const next = index + moves[0];
+    const direction = moves[0];
+    const next = index + direction;
     // Drain in order using the latest persisted index. Animation never holds the queue.
     const commit = async () => {
+      if (cards[next]) prepareDeparture(next, direction);
       const updated = !!cards[next] && await onMove(next);
-      if (!updated && !gestureRef.current) settle(offset.current);
+      if (!updated) {
+        abandonDeparture();
+        if (gestureRef.current?.axis !== 'horizontal') settle(offset.current);
+      }
       saving.current = false;
       setMoves(queue => queue.slice(1));
     };
     void commit();
-  }, [busy, cards, gestureRef, index, moves, offset, onMove, settle]);
+  }, [abandonDeparture, busy, cards, gestureRef, index, moves, offset, onMove, prepareDeparture, settle]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -124,57 +190,73 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
     return () => document.removeEventListener('keydown', onKey);
   }, [requestMove]);
 
+  const dragOffset = (start: Gesture, x: number) => {
+    const direction = x < 0 ? 1 : -1;
+    return start.base + (cards[index + direction] || moves.length ? x : x * 0.18);
+  };
+
   const onPointerMove = (event: PointerEvent<HTMLElement>) => {
     const start = gestureRef.current;
     if (!start || start.id !== event.pointerId) return;
     const x = event.clientX - start.x, y = event.clientY - start.y;
-    let axis = start.axis;
-    if (!axis && Math.hypot(x, y) >= 8) {
-      axis = Math.abs(x) > Math.abs(y) * 1.15 ? 'horizontal' : 'vertical';
-      gestureRef.current = { ...start, axis };
-      if (axis === 'horizontal') event.currentTarget.setPointerCapture(event.pointerId);
+    if (!start.axis && Math.hypot(x, y) >= 8) {
+      start.axis = Math.abs(x) > Math.abs(y) * 1.15 ? 'horizontal' : 'vertical';
+      if (start.axis === 'horizontal' && !preference.matches) start.base = interrupt();
     }
-    if (axis !== 'horizontal' || preference.matches) return;
-    const direction = x < 0 ? 1 : -1;
-    draw(start.base + (cards[index + direction] || moves.length ? x : x * 0.18));
+    if (start.axis === 'horizontal' && !preference.matches) draw(dragOffset(start, x));
   };
 
   const endGesture = (event: PointerEvent<HTMLElement>, cancelled = false) => {
     const start = gestureRef.current;
     if (!start || start.id !== event.pointerId) return;
     gestureRef.current = null;
+    const bounds = surface.current?.getBoundingClientRect();
+    if (!bounds) return;
     const x = event.clientX - start.x;
     const distance = Math.abs(x);
     const quick = distance >= 32 && distance / Math.max(1, event.timeStamp - start.started) >= 0.45;
-    if (!cancelled && start.axis === 'horizontal'
-      && (distance >= Math.min(68, event.currentTarget.clientWidth * 0.22) || quick)) {
-      requestMove(x < 0 ? 1 : -1);
-    } else {
-      settle(offset.current);
-      // Only a pointer that stayed on the card can turn it. A native scroll cancels the pointer.
-      if (!cancelled && !start.axis && !locked && Math.hypot(x, event.clientY - start.y) < 8 && !isTool(event.target)) onReveal();
+    if (start.axis === 'horizontal') {
+      if (!cancelled && (distance >= Math.min(68, bounds.width * 0.22) || quick)) {
+        if (!preference.matches) draw(dragOffset(start, x));
+        requestMove(x < 0 ? 1 : -1);
+      } else settle(offset.current);
+      return;
     }
+    if (cancelled || start.axis || Math.hypot(x, event.clientY - start.y) >= 8) return;
+    const position = (event.clientX - bounds.left) / bounds.width;
+    // The central 75 percent turns the card. The outer strips extend through the gutters.
+    if (position <= 0.125) requestMove(-1);
+    else if (position >= 0.875) requestMove(1);
+    else if (!locked) onReveal();
   };
 
   const isTool = (target: EventTarget | null) => target instanceof Element && !!target.closest('.flashcard-tool');
   const locked = busy || moves.length > 0;
-  return <div className="flashcard-stage">
-    <div className="flashcard-surface"
-      onPointerDown={event => {
-        if (!event.isPrimary || event.button !== 0 || isTool(event.target)) return;
-        gestureRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY,
-          started: event.timeStamp, base: interrupt() };
-      }}
-      onPointerMove={onPointerMove} onPointerUp={endGesture}
-      onPointerCancel={event => endGesture(event, true)}
-      onLostPointerCapture={event => {
-        // A touch first captures its hit-tested child. Transferring that capture here also bubbles a loss event.
-        if (event.target === event.currentTarget) endGesture(event, true);
-      }}
-      onPointerLeave={event => {
-        if (event.pointerType === 'mouse' && gestureRef.current?.axis !== 'horizontal') endGesture(event, true);
-      }}>
-      <article ref={paper} className="flashcard-current" data-revealed={revealed}>
+  return <div className="flashcard-stage"
+    onPointerDown={event => {
+      if (!event.isPrimary || event.button !== 0 || isTool(event.target)) return;
+      gestureRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY,
+        started: event.timeStamp, base: 0 };
+      // Capture on the stationary stage throughout the gesture, including over either gutter.
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }}
+    onPointerMove={onPointerMove} onPointerUp={endGesture}
+    onPointerCancel={event => endGesture(event, true)}
+    onLostPointerCapture={event => {
+      if (event.target === event.currentTarget) endGesture(event, true);
+    }}>
+    <div ref={surface} className="flashcard-surface" data-has-neighbor={!!(cards[index - 1] || cards[index + 1]) || undefined}>
+      {([-1, 1] as const).map(direction => {
+        const neighbor = cards[index + direction];
+        if (!neighbor) return null;
+        const preview = cardSides(neighbor, session.exercise);
+        const locale = groupForDeck(library, neighbor.deckId)?.language?.[preview.promptSide];
+        return <div key={direction} aria-hidden="true" className={`flashcard-paper flashcard-preview flashcard-preview-${direction === 1 ? 'next' : 'previous'}`}>
+          <div className="flashcard-preview-tools" />
+          <div className="flashcard-content"><p className="flashcard-term preserve" lang={locale}>{preview.prompt}</p></div>
+        </div>;
+      })}
+      <article ref={paper} className="flashcard-paper flashcard-current" data-revealed={revealed}>
         <button className="flashcard-turn" aria-label={revealed ? 'Hide translation' : 'Show translation'}
           aria-describedby={titleId} aria-controls={answerId} aria-expanded={revealed} aria-disabled={locked || undefined}
           onClick={() => { if (!locked) onReveal(); }} />
@@ -199,13 +281,14 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
           </div>
         </div>
       </article>
+      <div ref={departureLayer} className="flashcard-departures" aria-hidden="true" inert />
     </div>
     <button className="flashcard-edge flashcard-edge-start" aria-label="Previous flashcard"
-      disabled={!cards[index - 1] && !moves.length} onClick={() => requestMove(-1)}>
+      disabled={!cards[index - 1] && !moves.length} onClick={event => { if (!event.detail) requestMove(-1); }}>
       <IonIcon icon={chevronBackOutline} aria-hidden="true" />
     </button>
     <button className="flashcard-edge flashcard-edge-end" aria-label="Next flashcard"
-      disabled={!cards[index + 1] && !moves.length} onClick={() => requestMove(1)}>
+      disabled={!cards[index + 1] && !moves.length} onClick={event => { if (!event.detail) requestMove(1); }}>
       <IonIcon icon={chevronForwardOutline} aria-hidden="true" />
     </button>
   </div>;

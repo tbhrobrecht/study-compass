@@ -192,7 +192,7 @@ test('navigates the card stack by swipe, edge tap and keyboard without revealing
   const stage = page.locator('.flashcard-stage');
   const surface = flashcardSurface(page);
   const bounds = (await surface.boundingBox())!;
-  const x = Math.round(bounds.x + bounds.width * .72), y = Math.round(bounds.y + bounds.height * .55);
+  const x = Math.round(bounds.x + bounds.width * .76), y = Math.round(bounds.y + bounds.height * .55);
   const touch = browserName === 'chromium' && test.info().project.name === 'mobile-chromium' ? await context.newCDPSession(page) : null;
   const start = async () => {
     if (touch) await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
@@ -206,20 +206,47 @@ test('navigates the card stack by swipe, edge tap and keyboard without revealing
     if (touch) await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     else await page.mouse.up();
   };
+  const tap = async (x: number, y: number) => {
+    if (test.info().project.name.startsWith('mobile')) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+  };
+  const tapCard = (fraction: number) => tap(Math.round(bounds.x + bounds.width * fraction), y);
+  const current = stage.locator('.flashcard-current');
   await start();
   await drag(-18, 0);
   await release();
-  await expect(stage.locator('.flashcard-current')).not.toHaveAttribute('style', /translate3d\(-18/);
+  await expect.poll(() => current.evaluate(element => getComputedStyle(element).transform)).toBe('none');
   await expect(heading).toHaveText(first);
   await expect(card).toHaveAttribute('aria-expanded', 'false');
   await start();
   await drag(-40, 0);
-  await drag(-110, 0);
-  await expect(stage.locator('.flashcard-current')).toHaveAttribute('style', /translate3d\(-[0-9.]+px/);
+  await expect(current).toHaveAttribute('style', /translate3d\(-40px/);
+  await drag(-120, 0);
+  await expect(current).toHaveAttribute('style', /translate3d\(-120px/);
+  const upcoming = stage.locator('.flashcard-preview-next');
+  await expect(upcoming).toBeVisible();
+  const upcomingTerm = await upcoming.innerText();
+  expect(upcomingTerm).not.toBe(first);
+  // Continue across both the midpoint of the screen and the edge of the original paper.
+  await drag(-185, 12);
+  await expect(current).toHaveAttribute('style', /translate3d\(-185px/);
+  await drag(-210, 14);
+  await expect(current).toHaveAttribute('style', /translate3d\(-210px/);
+  await expect(upcoming).toBeVisible();
   await expect(heading).toHaveText(first);
+  await page.screenshot({ path: test.info().outputPath('vocabulary-card-stack-drag.png') });
   await release();
-  await expect(heading).not.toHaveText(first);
+  await expect(heading).toHaveText(upcomingTerm);
   await expect(card).toHaveAttribute('aria-expanded', 'false');
+  await start();
+  await drag(36, 0);
+  const previousPreview = stage.locator('.flashcard-preview-previous');
+  await expect(previousPreview).toBeVisible();
+  await expect(previousPreview).toHaveText(first);
+  await drag(0, 0);
+  await release();
+  await expect(heading).toHaveText(upcomingTerm);
+  await expect(previousPreview).toBeHidden();
 
   await page.keyboard.press('ArrowLeft');
   await expect(heading).toHaveText(first);
@@ -229,13 +256,26 @@ test('navigates the card stack by swipe, edge tap and keyboard without revealing
   await expect(heading).toHaveText(first);
   await expect(card).toHaveAttribute('aria-expanded', 'false');
 
+  // Screen edges and the outer 12.5% on either side of the paper are navigation.
+  // Just inside that boundary, a tap still reveals or hides the current answer.
+  await tapCard(.14);
+  await expect(page.getByRole('button', { name: 'Hide translation' })).toBeVisible();
+  await tapCard(.86);
+  await expect(card).toHaveAttribute('aria-expanded', 'false');
+  await tapCard(.10); // No previous card, so this is a no-op.
+  await expect(card).toHaveAttribute('aria-expanded', 'false');
+  await tapCard(.90);
+  await expect(heading).toHaveText(upcomingTerm);
+  await tapCard(.10);
+  await expect(heading).toHaveText(first);
+
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const next = page.getByRole('button', { name: 'Next flashcard' });
   const previous = page.getByRole('button', { name: 'Previous flashcard' });
-  if (test.info().project.name.startsWith('mobile')) await next.tap({ position: { x: 4, y: 30 } });
-  else await next.click({ position: { x: 4, y: 30 } });
+  const nextEdge = (await next.boundingBox())!;
+  await tap(314, nextEdge.y + 30);
   await expect(heading).not.toHaveText(first);
-  await expect.poll(() => stage.locator('.flashcard-current').evaluate(el => el.getAnimations().filter(a => a.playState === 'running').length)).toBe(0);
+  await expect.poll(() => stage.evaluate(el => el.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length)).toBe(0);
   await previous.click();
   await expect(heading).toHaveText(first);
 
@@ -260,9 +300,8 @@ test('navigates the card stack by swipe, edge tap and keyboard without revealing
   const edgeBox = (await previous.boundingBox())!;
   expect(edgeBox.x).toBe(0);
   const edgeY = edgeBox.y + edgeBox.height / 2;
-  for (let tap = 0; tap < 2; tap++) {
-    if (test.info().project.name.startsWith('mobile')) await page.touchscreen.tap(6, edgeY);
-    else await page.mouse.click(6, edgeY);
+  for (let move = 0; move < 2; move++) {
+    await tap(6, edgeY);
   }
   await expect(page.getByText('1 of 4', { exact: true })).toBeVisible();
   await expect(heading).toHaveText(first);
