@@ -295,7 +295,7 @@ export function App({ storage, device, account, status, restoreAccount, showAcco
         </button>)}
       </nav>
     </IonFooter>}
-    <IonContent ref={content}><main ref={main} tabIndex={-1} className={`shell ${screen === 'session' ? 'session-shell' : ''}${reviewingFlashcards ? ' flashcard-session-shell' : ''}`}>
+    <IonContent ref={content} scrollY={!reviewingFlashcards}><main ref={main} tabIndex={-1} className={`shell ${screen === 'session' ? 'session-shell' : ''}${reviewingFlashcards ? ' flashcard-session-shell' : ''}`}>
       {!Capacitor.isNativePlatform() && <PwaStatus studying={screen === 'session'} busy={busy} focused={focused} />}
       {status && <div hidden={focused}>{status}</div>}
       {error && <div className="error-box global-message" role="alert"><strong>Couldn’t complete that action.</strong><p>{error}</p><button onClick={() => ready ? setError('') : window.location.reload()}>{ready ? 'Dismiss' : 'Reload'}</button></div>}

@@ -105,7 +105,7 @@ test('pronounces the original term once per tap or long press and stops when lea
   await expect(page.locator('.flashcard-translation')).toHaveText('Bonjour');
   await speaker.press('Shift+Enter');
   await expect.poll(events).toEqual(['en:Hello:1', 'stop', 'fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:0.65', 'stop', 'fr-FR:Bonjour:0.65']);
-  await page.getByRole('button', { name: 'Save & leave' }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect.poll(events).toEqual(['en:Hello:1', 'stop', 'fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:0.65', 'stop', 'fr-FR:Bonjour:0.65', 'stop']);
 });
 
@@ -230,8 +230,9 @@ test('navigates the card stack by swipe, edge tap and keyboard without revealing
   // Continue across both the midpoint of the screen and the edge of the original paper.
   await drag(-185, 12);
   await expect(current).toHaveAttribute('style', /translate3d\(-185px/);
-  await drag(-210, 14);
-  await expect(current).toHaveAttribute('style', /translate3d\(-210px/);
+  const acrossEdge = 8 - x;
+  await drag(acrossEdge, 14);
+  await expect(current).toHaveAttribute('style', new RegExp(`translate3d\\(${acrossEdge}px`));
   await expect(upcoming).toBeVisible();
   await expect(heading).toHaveText(first);
   await page.screenshot({ path: test.info().outputPath('vocabulary-card-stack-drag.png') });
@@ -276,7 +277,7 @@ test('navigates the card stack by swipe, edge tap and keyboard without revealing
   await tap(314, nextEdge.y + 30);
   await expect(heading).not.toHaveText(first);
   await expect.poll(() => stage.evaluate(el => el.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length)).toBe(0);
-  await previous.click();
+  await previous.press('Enter');
   await expect(heading).toHaveText(first);
 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -352,12 +353,12 @@ test('preserves overview filters and the saved review position without scoring',
   await expect(page.getByRole('button', { name: 'StudyCompass home' })).toHaveCount(0);
   expect(await page.locator('.shell').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('vocabulary-flashcard-mobile.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Save & leave' }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
   await mainNav(page, 'Progress');
   await expect(page.getByText('Your first review will appear here.')).toBeVisible();
 });
 
-test('holds the card and term in place while long content scrolls at different viewport sizes', async ({ page }) => {
+test('fills the study screen and scrolls long content within the flashcard', async ({ page }) => {
   await page.goto('/');
   await addLanguage(page);
   const longTerm = 'Une expression très longue '.repeat(20).trim();
@@ -366,15 +367,32 @@ test('holds the card and term in place while long content scrolls at different v
     buffer: Buffer.from(`term,definition,Example Sentence\n${longTerm},${longDefinition},Last example sentence\n`) });
   await page.getByRole('button', { name: 'Import 1 new items' }).click();
   await expect(page.getByText('Imported 1 new items. Existing progress preserved.')).toBeVisible();
+  await page.setViewportSize({ width: 393, height: 852 });
   await page.getByRole('button', { name: 'Flashcards for Greetings' }).click();
+  const paper = page.locator('.flashcard-current');
+  const progress = page.getByRole('progressbar', { name: 'Session progress' });
+  const back = page.getByRole('button', { name: 'Back', exact: true });
+  const count = page.getByText('1 of 2', { exact: true });
+  const [backBox, progressBox, countBox, cardBox] = await Promise.all([back.boundingBox(), progress.boundingBox(), count.boundingBox(), paper.boundingBox()]);
+  expect(progressBox!.x).toBeGreaterThan(backBox!.x + backBox!.width);
+  expect(progressBox!.x + progressBox!.width).toBeLessThan(countBox!.x);
+  expect(Math.abs(progressBox!.y + progressBox!.height / 2 - (countBox!.y + countBox!.height / 2))).toBeLessThan(1);
+  expect(cardBox!.width).toBeGreaterThan(393 * .88);
+  expect(cardBox!.height).toBeGreaterThan(852 * .78);
+  const pageCanScroll = () => page.locator('ion-content').evaluate(async (content: HTMLIonContentElement) => {
+    const scroll = await content.getScrollElement();
+    return scroll.scrollTop !== 0 || scroll.scrollHeight > scroll.clientHeight;
+  });
+  expect(await pageCanScroll()).toBe(false);
+  await page.setViewportSize({ width: 393, height: 290 });
   await page.getByRole('button', { name: 'All flashcards', exact: true }).click();
+  expect(await page.locator('.flashcard-overview').evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
   await page.getByRole('button', { name: /^Open Une expression/ }).click();
   expect(await page.getByText('Tap to reveal', { exact: true }).count()).toBe(0);
-  const paper = page.locator('.flashcard-current');
   const term = paper.getByRole('heading', { level: 1 });
   const answer = paper.locator('.flashcard-answer');
   const measure = async () => ({ card: await paper.boundingBox(), term: await term.boundingBox() });
-  for (const viewport of [{ width: 320, height: 700 }, { width: 844, height: 390 }, { width: 768, height: 1024 },
+  for (const viewport of [{ width: 320, height: 568 }, { width: 844, height: 390 }, { width: 768, height: 1024 },
     { width: 1024, height: 768 }, { width: 1280, height: 900 }]) {
     await page.setViewportSize(viewport);
     const front = await measure();
@@ -383,9 +401,15 @@ test('holds the card and term in place while long content scrolls at different v
     expect(await measure()).toEqual(front);
     expect(await term.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
     expect(await answer.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    if (viewport.width === 320) {
+      await answer.hover();
+      await page.mouse.wheel(0, 180);
+      await expect.poll(() => answer.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    }
     await answer.evaluate(el => { el.scrollTop = el.scrollHeight; });
     expect(await answer.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
     await expect(answer.getByText('Last example sentence')).toBeInViewport();
+    expect(await pageCanScroll()).toBe(false);
     await page.getByRole('button', { name: 'Hide translation' }).press('Enter');
     await expect(answer).toBeHidden();
     expect(await measure()).toEqual(front);
