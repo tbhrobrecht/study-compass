@@ -3,9 +3,9 @@ import { IonApp, IonContent, IonFooter, IonHeader, IonIcon, IonPage, IonToolbar 
 import { homeOutline, libraryOutline, statsChartOutline, settingsOutline, compassOutline, layersOutline, documentTextOutline, flashOutline, arrowForwardOutline, chevronForwardOutline, optionsOutline, moonOutline, sunnyOutline, createOutline } from 'ionicons/icons';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { Capacitor } from '@capacitor/core';
-import { type AnswerId, type Attempt, type Category, type Direction, type Filter, type Item, type Library as LibraryData, type Policy, type Session, defaultFilter, emptyLibrary, policies, prompt } from '../domain/model';
+import { type AnswerId, type Attempt, type Category, type Direction, type Filter, type Item, type Library as LibraryData, type Policy, type Session, defaultFilter, emptyLibrary, policies } from '../domain/model';
 import { categories, groupsIn } from '../domain/categories';
-import { cardSides, evaluateExercise, exercises, exerciseFor, exerciseSettings, isFlashcardReview, normaliseTranslation, type ExerciseId } from '../domain/exercises';
+import { evaluateExercise, exercises, exerciseFor, exerciseSettings, isFlashcardReview, normaliseTranslation, type ExerciseId } from '../domain/exercises';
 import { nextQuestion, selectExerciseItems, selectItems, startSession, statistics } from '../domain/study';
 import { answerVocabulary, nextVocabularyHint, prepareVocabularyQuestion, scoredAttempts, vocabularyQuestion, vocabularyQueue } from '../domain/vocabulary-practice';
 import { createBackup, parseBackup } from '../domain/backup';
@@ -345,13 +345,12 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
       {mainScreen && screen !== 'settings' && syncAttention?.(() => navigate('settings'))}
       {screen === 'home' && <div className="page-stack">
         {resume && <section className="resume-section" aria-label="Saved study">
-          <button className="resume-banner" onClick={() => openSession(resume, 'home')}>
-            <SavedSessionText library={library} session={resume} />
-            <span className="resume-action">Resume <IonIcon icon={arrowForwardOutline} aria-hidden="true" /></span>
-          </button>
-          {savedSessions.length > 1 && <button className="text-button" onClick={() => {
-            setFilter(defaultFilter); navigate('progress');
-          }}>All saved sessions ({savedSessions.length})</button>}
+          <ResumeButton library={library} session={resume} onResume={() => openSession(resume, 'home')} />
+          {savedSessions.length > 1 && <details className="resume-alternatives" key={category}>
+            <summary>Other saved sessions ({savedSessions.length - 1})</summary>
+            {savedSessions.slice(1).map(saved => <ResumeButton key={saved.id} library={library} session={saved}
+              onResume={() => openSession(saved, 'home')} />)}
+          </details>}
         </section>}
         <div className="dashboard-grid">
           <div className="study-workspace">
@@ -417,7 +416,7 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
         const next = nextQuestion(session, library.items, device.now());
         return saveSession(prepareVocabularyQuestion(next, library), session);
       })} onVocabularyChoice={chooseVocabulary} onVocabularyHint={hintVocabulary} onMoveCard={moveCard} onRate={rate} onBookmark={bookmark} onFinish={() => void run(() => finishExam(session))} />}
-      {screen === 'progress' && <Progress library={library} category={category} filter={filter} setFilter={setFilter} now={now} onResume={s => openSession(s, 'progress')} />}
+      {screen === 'progress' && <Progress library={library} category={category} filter={filter} setFilter={setFilter} now={now} />}
       {screen === 'settings' && <div className="page-stack settings-stack">
         <section className="panel appearance-panel"><h2>Appearance</h2><label>Colour mode<select value={theme} disabled={busy} onChange={e => saveTheme(e.target.value as Theme)}><option value="system">Match device</option><option value="light">Day</option><option value="dark">Night</option></select></label></section>
         <section className="panel page-stack"><h2>Pronunciation</h2><label className="inline-check">
@@ -450,45 +449,77 @@ function Mode({ label, detail, icon, disabled, onClick }: { label: string; detai
   </button>;
 }
 
-function SavedSessionText({ library, session }: { library: LibraryData; session: Session }) {
+function ResumeButton({ library, session, onResume }: { library: LibraryData; session: Session; onResume: () => void }) {
   const { title, detail } = savedSessionDetails(library, session);
-  return <span className="saved-session-text"><strong>{title}</strong><small>{detail}</small></span>;
+  return <button className="resume-banner" onClick={onResume}>
+    <span className="saved-session-text"><strong>{title}</strong><small>{detail}</small></span>
+    <span className="resume-action">Resume <IonIcon icon={arrowForwardOutline} aria-hidden="true" /></span>
+  </button>;
 }
 
 function Stat({ value, label }: { value: string; label: string }) { return <div className="stat"><strong>{value}</strong><span>{label}</span></div>; }
 
-function Progress({ library, category, filter, setFilter, now, onResume }: { library: LibraryData; category: Category; filter: Filter; setFilter: (f: Filter) => void; now: number; onResume: (s: Session) => void }) {
+function ProgressBreakdown({ title, rows }: { title: string; rows: { id: string; name: string; stats: ReturnType<typeof statistics> }[] }) {
+  const headingId = useId();
+  return <section className="panel progress-breakdown" aria-labelledby={headingId}>
+    <h2 id={headingId}>{title}</h2>
+    {rows.length ? <ul>
+      {rows.map(({ id, name, stats }) => <li key={id}>
+        <h3>{name}</h3>
+        <p className="meta">{stats.reviewed} of {stats.total} reviewed · {percent(stats.average)} average credit</p>
+        <p className="meta">{percent(stats.accuracy)} exact recall · {stats.incorrect} need another look</p>
+      </li>)}
+    </ul> : <p className="meta">No material in this view.</p>}
+  </section>;
+}
+
+function Progress({ library, category, filter, setFilter, now }: { library: LibraryData; category: Category; filter: Filter; setFilter: (f: Filter) => void; now: number }) {
   const items = selectItems(library, { ...filter, category, target: 'all' });
   const stats = statistics(items, library.attempts);
-  const ids = new Set(items.map(i => i.id));
-  const attempts = library.attempts.filter(a => ids.has(a.itemId));
+  const ids = new Set(items.map(item => item.id));
+  const attempts = library.attempts.filter(attempt => ids.has(attempt.itemId));
   const reviews = scoredAttempts(attempts);
-  const vocabularyReviews = reviews.filter(a => a.vocabulary);
+  const vocabularyReviews = reviews.filter(attempt => attempt.vocabulary);
   const accuracy = category === 'languages'
-    ? (vocabularyReviews.length ? vocabularyReviews.filter(a => a.perfect).length / vocabularyReviews.length : null) : stats.accuracy;
-  const days = Array.from({ length: 7 }, (_, i) => { const date = new Date(now); date.setDate(date.getDate() - (6 - i)); const count = reviews.filter(a => new Date(a.at).toDateString() === date.toDateString()).length; return { day: date.toLocaleDateString(undefined, { weekday: 'short' }), count }; });
-  const max = Math.max(1, ...days.map(d => d.count));
-  const sessions = library.sessions.filter(s => sessionCategory(library, s) === category && s.queue.some(id => ids.has(id)))
-    .sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active') || mostRecentFirst(a, b));
-  return <div className="page-stack progress-stack"><details className="panel settings-disclosure"><summary>Filter progress</summary><Filters library={library} category={category} value={filter} onChange={setFilter} targets={false} /></details><div className="stat-grid"><Stat value={String(stats.attempts)} label="Total reviews" /><Stat value={percent(accuracy)} label={category === 'languages' ? 'Unaided recall' : 'Exact recall'} /><Stat value={percent(stats.average)} label="Average credit" /></div><section className="panel"><h2>The past seven days</h2><div className="activity-chart" role="list" aria-label="Daily review counts">{days.map((d, i) => <div role="listitem" aria-label={`${d.day}: ${d.count} reviews`} key={i}><strong>{d.count}</strong><div className="bar-track"><span className={d.count ? undefined : 'zero'} style={{ height: `${d.count / max * 100}%` }} /></div><span>{d.day}</span></div>)}</div></section>
-    {!!sessions.length && <section className="panel saved-history" aria-labelledby="saved-history-title"><h2 id="saved-history-title">Saved sessions &amp; results</h2>{sessions.map(s =>
-      <div className="history-row" key={s.id}>
-        <div className="grow"><SavedSessionText library={library} session={s} /><p className="meta">{new Date(s.startedAt).toLocaleString()}</p></div>
-        <button className="text-button" onClick={() => onResume(s)}>{s.status === 'active' ? 'Resume' : 'Results'}</button>
-      </div>)}</section>}
-    <section><h2>By {categories[category].group}</h2>{!groupsIn(library, category).length && <p className="muted">Add material in the library to track progress here.</p>}<div className="subject-grid">{groupsIn(library, category).filter(s => !filter.subjectId || s.id === filter.subjectId).map(s => { const deckIds = new Set(library.decks.filter(d => d.subjectId === s.id).map(d => d.id)); const subjectStats = statistics(items.filter(i => deckIds.has(i.deckId)), attempts); return <div className="panel" key={s.id}><h3>{s.name}</h3><p>{subjectStats.reviewed} / {subjectStats.total} reviewed · {percent(subjectStats.accuracy)} exact</p><p className="meta">{subjectStats.incorrect} need another look</p></div>; })}</div></section>
-    <section className="panel"><h2>By learning set</h2>{library.decks.filter(d => items.some(i => i.deckId === d.id)).map(d => { const s = statistics(items.filter(i => i.deckId === d.id), attempts); return <div className="history-row" key={d.id}><strong>{d.name}</strong><span>{s.reviewed} / {s.total} reviewed · {percent(s.average)} average credit</span></div>; })}{!items.length && <p className="muted">Import some material to begin tracking progress.</p>}</section>
-    <section className="panel"><h2>Recent review history</h2>{!attempts.length && <p className="muted">Your first review will appear here.</p>}{[...attempts].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30).map(a => {
-      const item = library.items.find(i => i.id === a.itemId)!;
-      const option = a.vocabulary && library.items.find(i => i.id === a.vocabulary?.optionId);
-      const hints = a.vocabulary?.hints?.used ?? 0;
-      const outcome = a.vocabulary ? (a.vocabulary.optionId !== a.itemId ? 'Incorrect choice'
-        : hints ? 'Correct with help' : a.vocabulary.firstAttempt ? 'Correct on first try' : 'Correct after retry')
-        : (a.perfect ? 'Exact recall' : 'Needs another look');
-      return <details className="item-detail" key={a.id}><summary><span>{item.kind === 'card' ? cardSides(item, library.sessions.find(s => s.id === a.sessionId)?.exercise).prompt : prompt(item)}</span> <span className="meta">{a.vocabulary ? outcome : `${Math.round(a.score * 100)}% credit`}</span></summary>
-        <p>{a.vocabulary ? `Selected: ${option?.kind === 'card' ? option.definition : 'Unavailable'}` : `${outcome} · ${a.typedAnswer ?? a.recall ?? `selected: ${a.selected.join(', ') || 'none'}`}`}</p>
-        {hints > 0 && <p className="meta">{hints} {hints === 1 ? 'hint' : 'hints'} · {Math.round(a.score * 100)}% credit</p>}
-        <p className="meta">{new Date(a.at).toLocaleString()} · {(a.responseMs / 1000).toFixed(1)} seconds · {a.vocabulary ? 'Vocabulary practice' : policies[a.policy].name}</p></details>;
-    })}</section>
+    ? (vocabularyReviews.length ? vocabularyReviews.filter(attempt => attempt.perfect).length / vocabularyReviews.length : null) : stats.accuracy;
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(now);
+    date.setDate(date.getDate() - (6 - index));
+    const count = reviews.filter(attempt => new Date(attempt.at).toDateString() === date.toDateString()).length;
+    return { day: date.toLocaleDateString(undefined, { weekday: 'short' }), count };
+  });
+  const max = Math.max(1, ...days.map(day => day.count));
+  const groups = groupsIn(library, category).filter(group => !filter.subjectId || group.id === filter.subjectId);
+  const decksById = new Map(library.decks.map(deck => [deck.id, deck]));
+  const deckIds = new Set(items.map(item => item.deckId));
+
+  return <div className="page-stack progress-stack">
+    <details className="panel settings-disclosure">
+      <summary>Filter progress</summary>
+      <Filters library={library} category={category} value={filter} onChange={setFilter} targets={false} />
+    </details>
+    <div className="stat-grid">
+      <Stat value={String(stats.attempts)} label="Total reviews" />
+      <Stat value={percent(accuracy)} label={category === 'languages' ? 'Unaided recall' : 'Exact recall'} />
+      <Stat value={percent(stats.average)} label="Average credit" />
+    </div>
+    <section className="panel">
+      <h2>The past seven days</h2>
+      <div className="activity-chart" role="list" aria-label="Daily review counts">
+        {days.map(({ day, count }, index) => <div role="listitem" aria-label={`${day}: ${count} reviews`} key={index}>
+          <strong>{count}</strong>
+          <div className="bar-track"><span className={count ? undefined : 'zero'} style={{ height: `${count / max * 100}%` }} /></div>
+          <span>{day}</span>
+        </div>)}
+      </div>
+    </section>
+    <div className="progress-breakdowns">
+      <ProgressBreakdown title={`By ${categories[category].group}`} rows={groups.map(({ id, name }) => ({
+        id, name, stats: statistics(items.filter(item => decksById.get(item.deckId)?.subjectId === id), attempts),
+      }))} />
+      <ProgressBreakdown title="By learning set" rows={library.decks.filter(deck => deckIds.has(deck.id)).map(({ id, name }) => ({
+        id, name, stats: statistics(items.filter(item => item.deckId === id), attempts),
+      }))} />
+    </div>
   </div>;
 }

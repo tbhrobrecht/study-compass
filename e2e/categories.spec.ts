@@ -534,7 +534,7 @@ test('preserves overview filters and the saved review position without scoring',
   await page.screenshot({ path: test.info().outputPath('vocabulary-flashcard-mobile.png'), fullPage: true });
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await mainNav(page, 'Progress');
-  await expect(page.getByText('Your first review will appear here.')).toBeVisible();
+  await expect(page.getByText('Total reviews', { exact: true }).locator('..').getByText('0', { exact: true })).toBeVisible();
 });
 
 test('fills the study screen and scrolls long content within the flashcard', async ({ page, browserName }) => {

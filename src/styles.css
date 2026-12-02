@@ -174,7 +174,6 @@ ion-toolbar { --background: var(--chrome); --border-width: 0; --min-height: 64px
 .resume-banner { justify-content: space-between; padding: 14px 16px; background: var(--accent-surface); border-color: var(--line); text-align: left; font-size: .9375rem; }
 .resume-banner small { display: block; color: var(--muted); font-weight: 400; font-size: .8125rem; margin-top: 3px; }
 .resume-action { display: flex; align-items: center; gap: 5px; color: var(--primary); }
-.subject-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 235px), 1fr)); gap: 12px; }
 progress { width: 100%; height: 6px; border: 0; border-radius: 20px; background: var(--line); overflow: hidden; appearance: none; }
 progress::-webkit-progress-bar { background: var(--line); border-radius: 20px; }
 progress::-webkit-progress-value { background: var(--primary); border-radius: 20px; }
@@ -196,9 +195,7 @@ progress::-moz-progress-bar { background: var(--primary); }
 .empty { text-align: center; padding: 32px 18px; }
 .editor { max-width: 650px; }
 .editor h2 { margin-bottom: 16px; }
-.lecture-row, .history-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); font-size: .875rem; overflow-wrap: anywhere; }
-.history-row > span { color: var(--muted); }
-.history-row p { margin-bottom: 0; }
+.lecture-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); font-size: .875rem; overflow-wrap: anywhere; }
 .deck-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--line); padding-block: 16px; }
 .deck-row:last-child { padding-bottom: 0; }
 .deck-row h3, .deck-row p { margin: 0; }
@@ -324,8 +321,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
 
 @media (max-width: 540px) {
   .page-stack { gap: 16px; }
-  .history-row { flex-wrap: wrap; }
-  .subject-grid { grid-template-columns: 1fr; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -670,7 +665,14 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
 .category-switch button[aria-pressed=true]:not(:disabled) { color: var(--ink); }
 
 .resume-section { display: grid; gap: 2px; }
-.resume-section > .text-button { justify-self: end; }
+.resume-alternatives > summary {
+  width: fit-content;
+  margin-left: auto;
+  font-size: .875rem;
+  font-weight: 650;
+  color: var(--primary);
+}
+.resume-alternatives .resume-banner { width: 100%; margin-top: 4px; }
 .resume-banner { gap: 10px; border-color: transparent; padding: 11px 12px; }
 .resume-action { flex: none; }
 .saved-session-text { text-align: left; min-width: 0; overflow-wrap: anywhere; }
@@ -717,8 +719,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
 .library-stack .deck-edit-actions .text-button { padding-inline: 8px; }
 .library-stack .subject > .muted { font-size: .875rem; }
 
-.progress-stack .history-row { gap: 8px; }
-.progress-stack .history-row .grow { flex-basis: 152px; }
+.progress-breakdowns { display: grid; gap: 12px; }
+.progress-breakdown ul { margin: 0; padding: 0; list-style: none; }
+.progress-breakdown li { padding: 10px 0; border-top: 1px solid var(--line); }
+.progress-breakdown li:last-child { padding-bottom: 0; }
+.progress-breakdown h3, .progress-breakdown p { margin: 0; }
+.progress-breakdown h3 { margin-bottom: 3px; }
 .progress-stack .activity-chart { margin-top: 4px; }
 .progress-stack .bar-track { height: 62px; }
 
@@ -771,6 +777,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
 @media (min-width: 760px) {
   .main-shell { padding-block: 22px 32px; }
   .main-shell .dashboard-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: start; }
+  .progress-breakdowns { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .main-shell .library-grid { grid-template-columns: minmax(0, 1fr) minmax(264px, 39%); align-items: start; }
   .main-shell:has(.settings-stack) .screen-heading, .settings-stack { max-width: 680px; margin-inline: auto; }
 }

@@ -40,7 +40,7 @@ test('quick practice persists selections, feedback and bookmarks through an offl
   await page.getByRole('button', { name: 'Next question' }).click();
   await expect(page.getByRole('button', { name: 'Check answer' })).toBeVisible();
   await nav(page, 'Progress');
-  await expect(page.getByText('Recent review history', { exact: true })).toBeVisible();
+  await expect(page.getByText('Total reviews', { exact: true }).locator('..').getByText('1', { exact: true })).toBeVisible();
   } finally { await host.close(); }
 });
 

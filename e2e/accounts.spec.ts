@@ -86,9 +86,10 @@ test('registration, explicit guest merge, two devices, offline replay, persisten
     await nav(phone, 'Progress');
     await phone.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(phone.getByText('Total reviews', { exact: true }).locator('..')).toContainText('1');
-    const saved = phone.getByRole('region', { name: 'Saved sessions & results' });
+    await nav(phone, 'Study');
+    const saved = phone.getByRole('region', { name: 'Saved study' });
     await expect(saved.getByText('Management foundations / A first look')).toBeVisible();
-    await saved.getByRole('button', { name: 'Resume', exact: true }).click();
+    await saved.getByRole('button', { name: /Resume/ }).click();
     await expect(phone.locator('.question-text')).toHaveText(question);
     await expect(phone.locator('.feedback')).toBeVisible();
     const resumedAnswer = phone.getByRole('group', { name: 'Answer options' }).getByRole('button').first();
