@@ -149,7 +149,9 @@ test('language flashcards stay usable without browser speech or recall ratings',
 test('places the reading above the divider and labels imported flashcard details below it', async ({ page }) => {
   await page.goto('/');
   await addLanguage(page);
-  await page.getByLabel('Choose Excel or CSV file').setInputFiles({ name: 'reading.csv', mimeType: 'text/csv', buffer: Buffer.from(
+  const upload = page.getByLabel('Choose Excel or CSV file');
+  await expect(upload).toBeEnabled();
+  await upload.setInputFiles({ name: 'reading.csv', mimeType: 'text/csv', buffer: Buffer.from(
     'Term,Definition,Pronunciation,Level,Example Translation,Usage notes\n'
     + 'Ensemble,Together,ɑ̃.sɑ̃bl,Intermediate,"They finish together.\nLiteral breakdown: en + semble",Common expression',
   ) });
@@ -172,7 +174,9 @@ test('places the reading above the divider and labels imported flashcard details
 
 async function fillFrenchSet(page: Page) {
   await addLanguage(page);
-  await page.getByLabel('Choose Excel or CSV file').setInputFiles({ name: 'french.csv', mimeType: 'text/csv',
+  const upload = page.getByLabel('Choose Excel or CSV file');
+  await expect(upload).toBeEnabled();
+  await upload.setInputFiles({ name: 'french.csv', mimeType: 'text/csv',
     buffer: Buffer.from('term,definition\nMerci,Thank you\nOui,Yes\nNon,No\n') });
   await page.getByRole('button', { name: 'Import 3 new items' }).click();
   await expect(page.getByText('Imported 3 new items. Existing progress preserved.')).toBeVisible();
@@ -538,7 +542,9 @@ test('fills the study screen and scrolls long content within the flashcard', asy
   await addLanguage(page);
   const longTerm = 'Une expression très longue '.repeat(20).trim();
   const longDefinition = 'A lengthy explanation with enough text to require scrolling. '.repeat(55).trim();
-  await page.getByLabel('Choose Excel or CSV file').setInputFiles({ name: 'long-card.csv', mimeType: 'text/csv',
+  const upload = page.getByLabel('Choose Excel or CSV file');
+  await expect(upload).toBeEnabled();
+  await upload.setInputFiles({ name: 'long-card.csv', mimeType: 'text/csv',
     buffer: Buffer.from(`term,definition,Level,Example Sentence\n${longTerm},${longDefinition},${longDefinition},Last example sentence\n`) });
   await page.getByRole('button', { name: 'Import 1 new items' }).click();
   await expect(page.getByText('Imported 1 new items. Existing progress preserved.')).toBeVisible();
