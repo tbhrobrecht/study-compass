@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { IonApp, IonContent, IonFooter, IonHeader, IonIcon, IonPage, IonToolbar } from '@ionic/react';
-import { addOutline, homeOutline, libraryOutline, statsChartOutline, settingsOutline, compassOutline, layersOutline, documentTextOutline, flashOutline, arrowForwardOutline, chevronForwardOutline, optionsOutline, moonOutline, sunnyOutline, createOutline } from 'ionicons/icons';
+import { addOutline, homeOutline, libraryOutline, statsChartOutline, settingsOutline, compassOutline, moonOutline, sunnyOutline } from 'ionicons/icons';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { Capacitor } from '@capacitor/core';
-import { type AnswerId, type Attempt, type Direction, type Filter, type Item, type Library as LibraryData, type Policy, type Session, defaultFilter, emptyLibrary, policies } from '../domain/model';
+import { type AnswerId, type Attempt, type Filter, type Item, type Library as LibraryData, type Session, type Subject, defaultFilter, emptyLibrary } from '../domain/model';
+import { legacySetContext } from '../domain/learning-sets';
 import { categoryForDeck } from '../domain/categories';
 import { evaluateExercise, exercises, exerciseFor, exerciseSettings, isFlashcardReview, normaliseTranslation, type ExerciseId } from '../domain/exercises';
 import { nextQuestion, selectExerciseItems, selectItems, startSession, statistics } from '../domain/study';
@@ -17,20 +18,15 @@ import { Filters } from './Filters';
 import { Library } from './Library';
 import { LibraryManagement } from './LibraryManagement';
 import { SessionView } from './SessionView';
+import { StudyGroups, StudyGroupPage, StudySetPage, type StudyOptions, type StudySetScreen } from './StudyNavigation';
+import { readView, saveView } from './view-storage';
 
 type MainScreen = 'home' | 'library' | 'progress' | 'settings';
-type Screen = MainScreen | 'session' | 'exam';
-type SessionReturn = Exclude<MainScreen, 'settings'>;
+type Screen = MainScreen | 'study-group' | StudySetScreen | 'session';
+type SessionReturn = Exclude<MainScreen, 'settings'> | StudySetScreen;
 
-function readView(store: 'localStorage' | 'sessionStorage', key: string) {
-  try { return window[store].getItem(key); } catch { return null; }
-}
-
-function saveView(store: 'localStorage' | 'sessionStorage', key: string, value: string | null) {
-  try {
-    if (value === null) window[store].removeItem(key);
-    else window[store].setItem(key, value);
-  } catch { /* Study data is independently persisted in IndexedDB. */ }
+function studySetScreen(screen: string): screen is StudySetScreen {
+  return screen === 'study-set' || screen === 'study-practice' || screen === 'exam';
 }
 const navItems = [
   { id: 'home', title: 'Study', icon: homeOutline },
@@ -61,23 +57,22 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [screen, setScreen] = useState<Screen>('home');
-  const [management, setManagement] = useState<{ groupId?: string; opener: HTMLButtonElement; scroll?: HTMLElement; top: number } | null>(null);
+  const [scopeId, setScopeId] = useState('');
+  const [management, setManagement] = useState<{ groupId?: string; deckId?: string; opener: HTMLButtonElement; scroll?: HTMLElement; top: number } | null>(null);
   const [activeId, setActiveId] = useState('');
   const [sessionReturn, setSessionReturn] = useState<SessionReturn>('home');
   const sessionKey = `studycompass.open-session:${profile}`;
-  const [direction, setDirection] = useState<Direction>('target-first');
-  const [filter, setFilter] = useState<Filter>(defaultFilter);
-  const [policy, setPolicy] = useState<Policy>('penalised');
-  const [examCount, setExamCount] = useState(10);
-  const [minutes, setMinutes] = useState(0);
+  const [progressFilter, setProgressFilter] = useState<Filter>(defaultFilter);
   const [now, setNow] = useState(() => Date.parse(device.now()));
   const [backup, setBackup] = useState<LibraryData | null>(null);
   const [persistent, setPersistent] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const content = useRef<HTMLIonContentElement>(null);
   const main = useRef<HTMLElement>(null);
-  const practiceSummary = useRef<HTMLElement>(null);
-  const previousScreen = useRef(screen);
+  const scrollElement = useRef<HTMLElement>(null);
+  const positions = useRef(new Map<string, { top: number; focus?: string }>());
+  const positionKey = screen === 'study-group' || studySetScreen(screen) ? `${screen}:${scopeId}` : screen;
+  const previousPage = useRef(positionKey);
   const accountRequested = useRef(showAccount);
   accountRequested.current = showAccount;
 
@@ -107,7 +102,10 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
         const resume = separator >= 0 && data.sessions.find(s => s.id === id);
         if (resume) {
           const returnTo = openSession.slice(0, separator);
-          setSessionReturn(returnTo === 'library' || returnTo === 'progress' ? returnTo : 'home');
+          if (studySetScreen(returnTo) && data.decks.some(deck => deck.id === resume.filter.deckId)) {
+            setSessionReturn(returnTo);
+            setScopeId(resume.filter.deckId);
+          } else setSessionReturn(returnTo === 'library' || returnTo === 'progress' ? returnTo : 'home');
           setActiveId(resume.id); setScreen('session');
         } else saveView('sessionStorage', sessionKey, null);
       }
@@ -147,23 +145,40 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     finally { locking.current = false; setBusy(false); }
   }, [refresh]);
   const saveTheme = (next: Theme) => void run(() => storage.preferences({ ...library.settings[0], id: 'preferences', theme: next }));
-  useEffect(() => {
-    if (previousScreen.current === screen) return;
-    previousScreen.current = screen;
-    main.current?.focus({ preventScroll: true });
-  }, [screen]);
+  useLayoutEffect(() => {
+    let active = true;
+    void content.current?.getScrollElement().then(element => {
+      if (!active) return;
+      scrollElement.current = element;
+      if (previousPage.current === positionKey) return;
+      previousPage.current = positionKey;
+      const position = positions.current.get(positionKey);
+      element.scrollTop = position?.top ?? 0;
+      if (positionKey === 'session') return;
+      const opener = position?.focus && Array.from(main.current?.querySelectorAll<HTMLButtonElement>('[data-navigation-focus]') ?? [])
+        .find(button => button.dataset.navigationFocus === position.focus);
+      (opener || main.current)?.focus({ preventScroll: true });
+    });
+    return () => { active = false; };
+  }, [positionKey, ready]);
   const session = library.sessions.find(s => s.id === activeId);
   const focused = screen === 'session' && session?.status === 'active' && session.mode !== 'exam';
   const reviewingFlashcards = screen === 'session' && session?.status === 'active' && isFlashcardReview(session);
   const practicingChoices = focused && (session?.mode === 'quick' || session?.exercise?.type === 'vocabulary-practice');
-  useEffect(() => { void content.current?.scrollToTop(0); }, [screen, session?.questionStartedAt]);
+  useEffect(() => { if (screen === 'session') void content.current?.scrollToTop(0); }, [screen, session?.questionStartedAt]);
   const resume = library.sessions.filter(s => s.status === 'active').sort(mostRecentFirst)[0];
-  const navigate = (next: Screen) => {
+  const rememberPage = (focus?: string) => {
+    if (screen !== 'session') positions.current.set(positionKey, { top: scrollElement.current?.scrollTop ?? 0,
+      focus: focus ?? document.activeElement?.getAttribute('data-navigation-focus') ?? undefined });
+  };
+  const navigate = (next: Screen, id = '', focus?: string) => {
+    rememberPage(focus);
     saveView('sessionStorage', sessionKey, null);
     setManagement(null);
-    setScreen(next); setNotice(''); setError('');
+    setScopeId(id); setScreen(next); setNotice(''); setError('');
   };
   const openSession = (saved: Session, returnTo: SessionReturn) => {
+    rememberPage();
     saveView('sessionStorage', sessionKey, `${returnTo}:${saved.id}`);
     setSessionReturn(returnTo); setActiveId(saved.id);
     setNotice(''); setError(''); setScreen('session');
@@ -204,13 +219,12 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     }
   }, [now, screen, session, run, finishExam]);
 
-  const begin = (id: ExerciseId, deckId?: string) => void run(async () => {
-    const selectedScope = deckId ? { ...defaultFilter, deckId } : filter;
+  const begin = (id: ExerciseId, deckId: string, options: StudyOptions, returnTo: StudySetScreen) => void run(async () => {
     const definition = exercises[id];
-    const category = deckId ? categoryForDeck(library, deckId) : definition.categories.length === 1 ? definition.categories[0] : undefined;
-    const sessionFilter: Filter = { ...selectedScope, ...(category && { category }), ...(id === 'flashcard-review' && { target: 'all' as const }) };
+    const category = categoryForDeck(library, deckId);
+    const sessionFilter: Filter = { ...defaultFilter, deckId, category, target: options.target };
     let matching = selectExerciseItems(library, sessionFilter, category, id);
-    const exercise = exerciseSettings(id, direction);
+    const exercise = exerciseSettings(id, options.direction);
     const at = device.now();
     const vocabulary = id === 'vocabulary-practice';
     const saved = (vocabulary || id === 'flashcard-review') ? library.sessions.filter(s => s.status === 'active'
@@ -218,18 +232,18 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
       && s.filter.lectureId === sessionFilter.lectureId && s.filter.subjectId === sessionFilter.subjectId && s.filter.target === sessionFilter.target)
       .sort(mostRecentFirst)[0] : undefined;
     if (vocabulary) matching = vocabularyQueue(matching, library.attempts, at);
-    const scoring = definition.interaction === 'typed' || vocabulary ? 'all-or-nothing' : policy;
+    const scoring = definition.interaction === 'typed' || vocabulary ? 'all-or-nothing' : options.policy;
     let next = saved;
     const oldCards = new Set(saved?.queue);
     if (!next || (id === 'flashcard-review' && (matching.length !== oldCards.size || matching.some(item => !oldCards.has(item.id))))) {
-      next = prepareVocabularyQuestion(startSession(definition.mode, matching, sessionFilter, scoring, device.id(), at, examCount, minutes, exercise), library);
+      next = prepareVocabularyQuestion(startSession(definition.mode, matching, sessionFilter, scoring, device.id(), at, options.count, options.minutes, exercise), library);
       await storage.commitSession(next, null);
     } else {
       const revisited = { ...next, updatedAt: at, revision: next.revision + 1 };
       await saveSession(revisited, next);
       next = revisited;
     }
-    openSession(next, deckId ? 'library' : 'home');
+    openSession(next, returnTo);
   });
   const chooseVocabulary = (id: AnswerId) => {
     if (!session) return;
@@ -288,31 +302,24 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     await storage.importItems(deckId, [...questions.rows, ...cards.rows], () => device.id(), device.now());
     setNotice('Example deck added. Try a question, or import your own material.');
   });
-  const groups = library.subjects;
-  const matchingQuestions = selectExerciseItems(library, filter, undefined, 'quick');
-  const matchingCards = selectExerciseItems(library, filter, undefined, 'cards');
-  const languageCards = selectExerciseItems(library, filter, 'languages', 'typed-translation');
-  const practiceCount = selectExerciseItems(library, filter, 'languages', 'vocabulary-practice').length;
-  const flashcardScope = selectItems(library, { ...filter, target: 'all' }, 'card');
-  const flashcardDecks = [...new Set(flashcardScope.map(item => item.deckId))];
-  const languageFlashcards = flashcardDecks.length > 0 && flashcardDecks.every(id => categoryForDeck(library, id) === 'languages');
-  const cardExercise = languageFlashcards ? 'flashcard-review' : 'cards';
-  const flashcardCount = languageFlashcards ? flashcardScope.length : matchingCards.length;
-  const scope = [
-    library.subjects.find(s => s.id === filter.subjectId)?.name,
-    library.lectures.find(l => l.id === filter.lectureId)?.name,
-    library.decks.find(d => d.id === filter.deckId)?.name,
-    filter.target === 'incorrect' ? 'Needs another look' : filter.target === 'bookmarked' ? 'Bookmarked' : '',
-  ].filter(Boolean).join(' / ');
-  const activeNav = screen === 'exam' || screen === 'session' ? 'home' : screen;
-  const mainScreen = screen !== 'session' && screen !== 'exam';
+  const studyView = studySetScreen(screen) ? screen : null;
+  const studyDeck = studyView ? library.decks.find(deck => deck.id === scopeId) : undefined;
+  const studyGroup = library.subjects.find(group => group.id === (studyDeck?.subjectId ?? scopeId));
+  const oneSet = studyGroup && library.decks.filter(deck => deck.subjectId === studyGroup.id).length === 1;
+  const openGroup = (group: Subject) => {
+    const decks = library.decks.filter(deck => deck.subjectId === group.id);
+    if (decks.length === 1) navigate('study-set', decks[0].id, group.id);
+    else navigate('study-group', group.id, group.id);
+  };
+  const activeNav = screen === 'session' || screen === 'study-group' || studyView ? 'home' : screen;
+  const mainScreen = screen !== 'session';
   const nextThemeLabel = dark ? 'Switch to day mode' : 'Switch to night mode';
 
   const clearFeedback = () => { setNotice(''); setError(''); };
-  const openManagement = async (opener: HTMLButtonElement, groupId?: string) => {
+  const openManagement = async (opener: HTMLButtonElement, groupId?: string, deckId?: string) => {
     const scroll = await content.current?.getScrollElement();
     if (!opener.isConnected) return;
-    setManagement({ groupId, opener, scroll, top: scroll?.scrollTop ?? 0 });
+    setManagement({ groupId, deckId, opener, scroll, top: scroll?.scrollTop ?? 0 });
     clearFeedback();
   };
   const dismissManagement = () => {
@@ -353,7 +360,7 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     <IonContent ref={content} scrollY={!reviewingFlashcards && !practicingChoices}><main ref={main} tabIndex={-1} className={`shell ${mainScreen ? 'main-shell' : ''} ${screen === 'session' ? 'session-shell' : ''}${reviewingFlashcards ? ' flashcard-session-shell' : ''}${practicingChoices ? ' vocabulary-session-shell' : ''}`}>
       {!management && feedback}
       {!ready ? <div className="empty"><h1>Opening your study space…</h1><p className="muted">Your library stays on this device.</p></div> : <>
-      {mainScreen && <div className={`screen-heading${screen === 'library' ? ' library-heading' : ''}`}>
+      {mainScreen && !studyView && screen !== 'study-group' && <div className={`screen-heading${screen === 'library' ? ' library-heading' : ''}`}>
         <h1>{navItems.find(item => item.id === screen)?.title}</h1>
         {screen === 'library' && <button className="icon-button library-add" type="button" aria-label="Add content" aria-haspopup="dialog"
           onClick={event => void openManagement(event.currentTarget)}>
@@ -361,73 +368,31 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
         </button>}
       </div>}
       {mainScreen && screen !== 'settings' && syncAttention?.(() => navigate('settings'))}
-      {screen === 'home' && <div className="page-stack">
+      {screen === 'home' && <div className="study-path page-stack">
         {resume && <section className="resume-section" aria-label="Saved study">
           <ResumeButton library={library} session={resume} onResume={() => openSession(resume, 'home')} />
-
         </section>}
-        <div className="dashboard-grid">
-          <div className="study-workspace">
-            <details className="panel practice-options"><summary ref={practiceSummary}><IonIcon icon={optionsOutline} /><span className="grow">Choose what to practise<span className="meta filter-scope">{scope || 'All material'}</span></span><IonIcon className="disclosure-arrow" icon={chevronForwardOutline} /></summary>
-              <div className="practice-options-body">
-                <Filters library={library} value={filter} onChange={setFilter} />
-                {!!matchingQuestions.length && <>
-                  <label>Quiz scoring<select value={policy} onChange={e => setPolicy(e.target.value as Policy)}>{Object.entries(policies).map(([id, p]) => <option key={id} value={id}>{p.name}</option>)}</select></label>
-                  <p className="meta">{policies[policy].description}</p>
-                </>}
-                {scope && <button className="text-button" onClick={() => { setFilter(defaultFilter); practiceSummary.current?.focus({ preventScroll: true }); }}>Clear filters</button>}
-              </div>
-            </details>
-            {library.items.length ? <section className="panel mode-panel" aria-label="Study modes">
-              <Mode label="Start Quick Practice" detail={countLabel(matchingQuestions.length, 'question')} icon={flashOutline}
-                disabled={busy || !matchingQuestions.length} onClick={() => begin('quick')} />
-              <Mode label="Flashcards" detail={countLabel(flashcardCount, 'card')} icon={layersOutline}
-                disabled={busy || !flashcardCount} onClick={() => begin(cardExercise)} />
-              {!!practiceCount && <Mode label="Vocabulary practice" detail={countLabel(practiceCount, 'card')} icon={flashOutline}
-                disabled={busy} onClick={() => begin('vocabulary-practice')} />}
-              {!!languageCards.length && <>
-                <Mode label="Typed translation" detail={countLabel(languageCards.length, 'card')} icon={createOutline}
-                  disabled={busy} onClick={() => begin('typed-translation')} />
-                <label className="direction-setting">{languageFlashcards ? 'Translation direction' : 'Typed translation direction'}
-                  <select value={direction} onChange={event => setDirection(event.target.value as Direction)}>
-                    <option value="target-first">Target → Reference</option>
-                    <option value="reference-first">Reference → Target</option>
-                  </select>
-                </label>
-              </>}
-              <Mode label="Mock exam" detail="Set time and question count" icon={documentTextOutline} onClick={() => navigate('exam')} />
-            </section> : <section className="panel study-empty">
-              <h2>Start studying</h2>
-              <p className="muted">Import study material or explore the example deck.</p>
-              <div className="button-row">
-                <button className="primary" disabled={busy} onClick={loadExample}>Try the example deck</button>
-                <button onClick={() => navigate('library')}>Open library</button>
-              </div>
-            </section>}
-          </div>
-          {!!groups.length && <section className="study-groups">
-            <div className="section-heading compact"><h2>Groups</h2><button className="text-button" onClick={() => navigate('library')}>Open library <IonIcon icon={arrowForwardOutline} /></button></div>
-            <div className="panel group-list">{groups.map(group => {
-              const decks = library.decks.filter(deck => deck.subjectId === group.id);
-              const deckIds = new Set(decks.map(deck => deck.id));
-              const itemCount = library.items.filter(item => deckIds.has(item.deckId)).length;
-              return <button key={group.id} className="subject-card" aria-pressed={filter.subjectId === group.id}
-                onClick={() => { setFilter(filter.subjectId === group.id ? defaultFilter : { ...defaultFilter, subjectId: group.id }); void content.current?.scrollToTop(0); practiceSummary.current?.focus({ preventScroll: true }); }}>
-                <span className="subject-initial" aria-hidden="true">{group.name.charAt(0).toUpperCase()}</span>
-                <span className="grow"><strong>{group.name}</strong><small>{countLabel(decks.length, 'learning set')} · {countLabel(itemCount, 'item')}</small></span>
-                <IonIcon className="mode-arrow" icon={chevronForwardOutline} aria-hidden="true" />
-              </button>;
-            })}</div>
-          </section>}
-        </div>
+        <StudyGroups groups={library.subjects} onSelect={openGroup} />
+      </div>}
+      {screen === 'study-group' && studyGroup && <StudyGroupPage group={studyGroup} library={library}
+        onSelect={deck => navigate('study-set', deck.id, deck.id)} onBack={() => navigate('home')} />}
+      {studyView && studyDeck && studyGroup && <StudySetPage key={studyDeck.id} deck={studyDeck} group={studyGroup} library={library}
+        profile={profile} view={studyView} back={oneSet ? 'Study' : studyGroup.name} busy={busy}
+        onBack={() => studyView !== 'study-set' ? navigate('study-set', studyDeck.id)
+          : oneSet ? navigate('home') : navigate('study-group', studyGroup.id)}
+        onView={next => navigate(next, studyDeck.id, next === 'exam' ? 'Mock exam' : 'Practice')}
+        onBegin={(exercise, options) => begin(exercise, studyDeck.id, options, studyView)} />}
+      {((screen === 'study-group' && !studyGroup) || (studyView && (!studyDeck || !studyGroup))) && <div className="study-path page-stack">
+        <p className="meta">This study material is unavailable.</p>
+        <button className="text-button align-start" onClick={() => navigate('home')}>Back to Study</button>
       </div>}
       {screen === 'library' && <>
-        <Library library={library} busy={busy} onManage={(opener, id) => void openManagement(opener, id)} onStudy={begin} />
-        {management && <LibraryManagement library={library} groupId={management.groupId} storage={storage}
+        <Library library={library} busy={busy} onManage={(opener, id, deckId) => void openManagement(opener, id, deckId)}
+          onStudy={deckId => navigate('study-set', deckId, deckId)} onExample={loadExample} />
+        {management && <LibraryManagement library={library} groupId={management.groupId} initialDeckId={management.deckId} storage={storage}
           device={device} run={run} busy={busy} notify={setNotice} feedback={feedback} clearFeedback={clearFeedback} onClose={dismissManagement} />}
       </>}
-      {screen === 'exam' && <div className="page-stack narrow"><button className="text-button align-start" onClick={() => navigate('home')}>Back to Study</button><div><h1>Mock exam</h1><p className="muted">Choose your material, question count, and time limit. Feedback appears at the end.</p></div><form className="panel page-stack" onSubmit={e => { e.preventDefault(); begin('exam'); }}><Filters library={library} value={filter} onChange={setFilter} /><div className="two-columns"><label>Question count<input type="number" required min={1} max={1000} value={examCount} onChange={e => setExamCount(Number(e.target.value))} /></label><label>Time limit (minutes)<input type="number" required min={0} max={180} value={minutes} onChange={e => setMinutes(Number(e.target.value))} /><span className="meta">0 means no time limit</span></label></div><label>Scoring policy<select value={policy} onChange={e => setPolicy(e.target.value as Policy)}>{Object.entries(policies).map(([id, p]) => <option key={id} value={id}>{p.name}</option>)}</select></label><p className="notice">{policies[policy].description}</p><p className="muted">{matchingQuestions.length} questions available. This exam will contain {Math.min(examCount, matchingQuestions.length)} unique questions. Unanswered questions receive zero credit. The timer continues when the app is closed.</p><button className="primary" disabled={busy || !matchingQuestions.length}>Start mock exam</button></form></div>}
-      {screen === 'session' && session && <SessionView key={session.id} session={session} library={library} now={now} busy={busy} focused={focused} onExit={() => navigate(sessionReturn)} onSelect={id => {
+      {screen === 'session' && session && <SessionView key={session.id} session={session} library={library} now={now} busy={busy} focused={focused} onExit={() => navigate(sessionReturn, studySetScreen(sessionReturn) ? session.filter.deckId : '')} onSelect={id => {
         if (session.deadline && Date.parse(device.now()) >= Date.parse(session.deadline)) { void run(() => finishExam(session)); return; }
         const item = library.items.find(i => i.id === session.queue[session.index]);
         if (item?.kind === 'mcq') amend({ selected: item.correct.length > 1 ? (session.selected.includes(id) ? session.selected.filter(a => a !== id) : [...session.selected, id]) : [id] });
@@ -435,7 +400,7 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
         const next = nextQuestion(session, library.items, device.now());
         return saveSession(prepareVocabularyQuestion(next, library), session);
       })} onVocabularyChoice={chooseVocabulary} onVocabularyHint={hintVocabulary} onMoveCard={moveCard} onRate={rate} onBookmark={bookmark} onFinish={() => void run(() => finishExam(session))} />}
-      {screen === 'progress' && <Progress library={library} filter={filter} setFilter={setFilter} now={now} />}
+      {screen === 'progress' && <Progress library={library} filter={progressFilter} setFilter={setProgressFilter} now={now} />}
       {screen === 'settings' && <div className="page-stack settings-stack">
         <section className="panel appearance-panel"><h2>Appearance</h2><label>Colour mode<select value={theme} disabled={busy} onChange={e => saveTheme(e.target.value as Theme)}><option value="system">Match device</option><option value="light">Day</option><option value="dark">Night</option></select></label></section>
         <section className="panel page-stack"><h2>Pronunciation</h2><label className="inline-check">
@@ -458,33 +423,23 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
   </IonPage></IonApp>;
 }
 
-const countLabel = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
-
-function Mode({ label, detail, icon, disabled, onClick }: { label: string; detail: string; icon: string; disabled?: boolean; onClick: () => void }) {
-  const descriptionId = useId();
-  return <button className="mode-card" aria-label={label} aria-describedby={descriptionId} disabled={disabled} onClick={onClick}>
-    <span className="mode-icon" aria-hidden="true"><IonIcon icon={icon} /></span>
-    <span className="grow"><strong>{label}</strong><small id={descriptionId}>{detail}</small></span>
-    <IonIcon className="mode-arrow" icon={chevronForwardOutline} aria-hidden="true" />
-  </button>;
-}
-
 function ResumeButton({ library, session, onResume }: { library: LibraryData; session: Session; onResume: () => void }) {
   const { title, detail } = savedSessionDetails(library, session);
-  return <button className="resume-banner" aria-label={`Resume ${title} · ${detail}`} onClick={onResume}>
+  return <button className="resume-banner" data-navigation-focus="resume" aria-label={`Resume ${title} · ${detail}`} onClick={onResume}>
     <span className="saved-session-text"><strong>{title}</strong><small>{detail}</small></span>
   </button>;
 }
 
 function Stat({ value, label }: { value: string; label: string }) { return <div className="stat"><strong>{value}</strong><span>{label}</span></div>; }
 
-function ProgressBreakdown({ title, rows }: { title: string; rows: { id: string; name: string; stats: ReturnType<typeof statistics> }[] }) {
+function ProgressBreakdown({ title, rows }: { title: string; rows: { id: string; name: string; context?: string; stats: ReturnType<typeof statistics> }[] }) {
   const headingId = useId();
   return <section className="panel progress-breakdown" aria-labelledby={headingId}>
     <h2 id={headingId}>{title}</h2>
     {rows.length ? <ul>
-      {rows.map(({ id, name, stats }) => <li key={id}>
+      {rows.map(({ id, name, context, stats }) => <li key={id}>
         <h3>{name}</h3>
+        {context && <div className="meta">{context}</div>}
         <p className="meta">{stats.reviewed} of {stats.total} reviewed · {percent(stats.average)} average credit</p>
         <p className="meta">{percent(stats.accuracy)} exact recall · {stats.incorrect} need another look</p>
       </li>)}
@@ -512,7 +467,7 @@ function Progress({ library, filter, setFilter, now }: { library: LibraryData; f
   return <div className="page-stack progress-stack">
     <details className="panel settings-disclosure">
       <summary>Filter progress</summary>
-      <Filters library={library} value={filter} onChange={setFilter} targets={false} />
+      <Filters library={library} value={filter} onChange={setFilter} />
     </details>
     <div className="stat-grid">
       <Stat value={String(stats.attempts)} label="Total reviews" />
@@ -533,8 +488,9 @@ function Progress({ library, filter, setFilter, now }: { library: LibraryData; f
       <ProgressBreakdown title="By group" rows={groups.map(({ id, name }) => ({
         id, name, stats: statistics(items.filter(item => decksById.get(item.deckId)?.subjectId === id), attempts),
       }))} />
-      <ProgressBreakdown title="By learning set" rows={library.decks.filter(deck => deckIds.has(deck.id)).map(({ id, name }) => ({
-        id, name, stats: statistics(items.filter(item => item.deckId === id), attempts),
+      <ProgressBreakdown title="By learning set" rows={library.decks.filter(deck => deckIds.has(deck.id)).map(deck => ({
+        id: deck.id, name: deck.name, context: legacySetContext(library, deck),
+        stats: statistics(items.filter(item => item.deckId === deck.id), attempts),
       }))} />
     </div>
   </div>;

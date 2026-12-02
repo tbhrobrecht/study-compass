@@ -22,10 +22,9 @@ export function selectExerciseItems(library: Library, filter: Filter, category: 
   const definition = exercises[exercise];
   const scopedCategory = category ?? (definition.categories.length === 1 ? definition.categories[0] : undefined);
   if (scopedCategory && !definition.categories.includes(scopedCategory)) return [];
-  const target = exercise === 'flashcard-review' ? 'all' : filter.target;
-  const source = exercise === 'vocabulary-practice' && target === 'incorrect'
+  const source = exercise === 'vocabulary-practice' && filter.target === 'incorrect'
     ? { ...library, attempts: library.attempts.filter(a => a.vocabulary) } : library;
-  return selectItems(source, { ...filter, category: scopedCategory, target }, definition.itemKind);
+  return selectItems(source, { ...filter, category: scopedCategory }, definition.itemKind);
 }
 
 export function startSession(mode: Session['mode'], items: Item[], filter: Filter, policy: Session['policy'], id: string, now: string, count = items.length, minutes = 0, exercise?: Exercise): Session {

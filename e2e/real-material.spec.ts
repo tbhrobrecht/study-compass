@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import { parseCsv } from '../src/domain/csv';
 import { contentKey } from '../src/domain/model';
 import { parseBackup } from '../src/domain/backup';
+import { openStudyGroup, studyMode } from './study-navigation';
 import { offlineHost } from './offline-host';
 
 // Optional local acceptance test: personal CSV content is never copied into the repo.
@@ -43,8 +44,8 @@ if (csvPath) {
       expect(saved.items).toHaveLength(parsed.rows.length);
       expect(saved.attempts).toHaveLength(0);
       expect(new Set(saved.items.map(contentKey))).toEqual(new Set(parsed.rows.map(contentKey)));
-      await nav('Study');
-      await page.getByRole('button', { name: 'Start Quick Practice' }).click();
+      await openStudyGroup(page, subject);
+      await studyMode(page, 'Practice').click();
       const questionText = await page.locator('.question-text').innerText();
       const question = parsed.rows.find(q => q.kind === 'mcq' && q.question === questionText);
       expect(question?.kind).toBe('mcq');

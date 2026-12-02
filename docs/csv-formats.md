@@ -6,7 +6,7 @@ The importer also accepts unencrypted Excel workbooks (`.xlsx`, maximum 20 MB). 
 
 Workbook parsing runs in a local worker with a 30-second deadline. Oversized workbooks are rejected with guidance to split/export them: maximum 64 MB expanded archive contents, 32 worksheets, two million cells, and 20 MB of converted worksheet text. These limits are independent of the compressed `.xlsx` file size. No partial import is saved when reading fails.
 
-You can choose and preview a file before creating a language/subject or learning set. Create a learning set in the import panel or beside its language, then save it to select it as the destination. Topics are optional. A single available learning set is selected automatically. With several sets, choose the destination explicitly. No items are saved until **Import** is pressed.
+You can choose and preview a file before creating a subject, language or learning set. Create a learning set in the import panel or inside its subject or language, then save it to select it as the destination. A single available learning set is selected automatically. With several sets, choose the destination explicitly. No items are saved until **Import** is pressed.
 
 Standard CSV quoting applies: enclose a field containing commas, quotes or newlines in double quotes, and escape a double quote by doubling it. Leading/trailing field whitespace is trimmed. Unicode, formula symbols and interior newlines remain text; formulas are displayed, never evaluated as spreadsheet code or HTML.
 

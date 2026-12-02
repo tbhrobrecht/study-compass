@@ -2,15 +2,17 @@ import { expect, test, type Page } from '@playwright/test';
 import { createBackup } from '../src/domain/backup';
 import { defaultFilter } from '../src/domain/model';
 import { startSession } from '../src/domain/study';
-import { card, fixture, now } from '../tests/fixtures';
+import { card, fixture, now, question } from '../tests/fixtures';
+import { openStudyGroup, studyMode } from './study-navigation';
 
 const nav = (page: Page, name: string) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true });
 
-async function restoreSessions(page: Page) {
+async function restoreSessions(page: Page, hierarchy = false) {
   const library = fixture();
   library.subjects.push({ id: 'fr', name: 'French', language: { targetLocale: 'fr', referenceLocale: 'en' } });
+  library.lectures.push({ id: 'fr-intro', subjectId: 'fr', name: 'Introductions' });
   library.decks.push(
-    { id: 'greetings', subjectId: 'fr', name: 'Greetings', lectureId: null, createdAt: now },
+    { id: 'greetings', subjectId: 'fr', name: 'Greetings', lectureId: 'fr-intro', createdAt: now },
     { id: 'travel', subjectId: 'fr', name: 'Travel', lectureId: null, createdAt: now },
   );
   const first = { ...card, id: 'hi', deckId: 'greetings', term: 'Bonjour', definition: 'Hello' };
@@ -18,12 +20,19 @@ async function restoreSessions(page: Page) {
   const other = { ...card, id: 'station', deckId: 'travel', term: 'La gare', definition: 'The station' };
   library.items.push(first, last, other);
   const scope = { ...defaultFilter, category: 'languages' as const };
-  const reverse = startSession('cards', [first, last], { ...scope, deckId: 'greetings' }, 'all-or-nothing', 'greetings-review',
+  const reverse = startSession('cards', [first, last], { ...scope, lectureId: 'fr-intro' }, 'all-or-nothing', 'greetings-review',
     now, 2, 0, { type: 'flashcard-review', direction: 'reference-first' });
   const forward = startSession('cards', [other], { ...scope, deckId: 'travel' }, 'all-or-nothing', 'travel-review',
     now, 1, 0, { type: 'flashcard-review', direction: 'target-first' });
   library.sessions.push({ ...reverse, index: 1, revealed: true, revision: 2, updatedAt: '2026-11-30T09:00:00.000Z' },
     { ...forward, updatedAt: '2026-11-29T09:00:00.000Z' });
+  if (hierarchy) {
+    library.items.push({ ...question, id: 'ticket', deckId: 'travel', question: 'Where do you buy a ticket?' });
+    for (let index = 0; index < 18; index++) {
+      library.subjects.push({ id: `extra-${index}`, name: `Subject ${index + 1}` });
+      library.decks.push({ id: `extra-${index}`, subjectId: 'fr', name: `Set ${index + 1}`, lectureId: null, createdAt: now });
+    }
+  }
   await page.goto('/');
   await nav(page, 'Settings').click();
   await page.getByLabel('Choose backup to restore').setInputFiles({
@@ -68,7 +77,8 @@ test('Progress shows matching language and learning-set summaries without sessio
   await expect(page.getByRole('heading', { name: /Saved sessions|Recent review history/ })).toHaveCount(0);
 
   await page.getByText('Filter progress', { exact: true }).click();
-  await page.getByRole('combobox', { name: 'Learning set', exact: true }).selectOption({ label: 'Greetings' });
+  await expect(page.getByRole('combobox', { name: 'Topic', exact: true })).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'Learning set', exact: true }).selectOption('greetings');
   await expect(sets.getByRole('listitem')).toHaveCount(1);
   await expect(french.locator('p')).toHaveText(await greetings.locator('p').allTextContents());
 });
@@ -86,8 +96,52 @@ test('Study, Library and Progress keep languages and subjects together', async (
   await expect(page.getByRole('navigation', { name: 'Learning category' })).toHaveCount(0);
 });
 
-test('four main screens fit narrow phones in light and dark mode', async ({ page }, testInfo) => {
-  test.setTimeout(90_000);
+test('opens a flat set list, restores scroll and scopes each practice type', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await restoreSessions(page, true);
+  await expect(page.getByRole('heading', { name: 'Groups' })).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Study modes' })).toHaveCount(0);
+  const scrollTop = () => page.locator('ion-content').evaluate(async el => (await (el as HTMLIonContentElement).getScrollElement()).scrollTop);
+  const french = studyMode(page, 'French');
+  await french.scrollIntoViewIfNeeded();
+  const studyTop = await scrollTop();
+  expect(studyTop).toBeGreaterThan(0);
+  await french.click();
+  await expect(page.getByRole('heading', { name: 'French' })).toBeVisible();
+  const greetings = studyMode(page, 'Greetings Introductions');
+  await greetings.scrollIntoViewIfNeeded();
+  const groupTop = await scrollTop();
+  expect(groupTop).toBeGreaterThan(0);
+  await greetings.click();
+  await expect(page.getByRole('heading', { name: 'Greetings' })).toBeVisible();
+  await expect(studyMode(page, 'Mock exam')).toHaveCount(0);
+  await page.getByText('Study options', { exact: true }).click();
+  await page.getByLabel('Translation direction').selectOption('reference-first');
+  await studyMode(page, 'Back to French').click();
+  await expect(greetings).toBeFocused();
+  await expect.poll(scrollTop).toBe(groupTop);
+
+  await studyMode(page, 'Travel').click();
+  await page.getByText('Study options', { exact: true }).click();
+  await expect(page.getByLabel('Translation direction')).toHaveValue('target-first');
+  await expect(studyMode(page, 'Practice')).toHaveCount(1);
+  await studyMode(page, 'Practice').click();
+  await studyMode(page, 'Authored questions').click();
+  await expect(page.locator('.question-text')).toHaveText('Where do you buy a ticket?');
+  await studyMode(page, 'Save & leave').click();
+  await studyMode(page, 'Vocabulary').click();
+  await expect(page.locator('.question-text')).toHaveText('La gare');
+  await expect(page.getByText('1 of 1', { exact: true })).toBeVisible();
+  await studyMode(page, 'Save & leave').click();
+  await studyMode(page, 'Back to Travel').click();
+  await studyMode(page, 'Back to French').click();
+  await studyMode(page, 'Back to Study').click();
+  await expect(french).toBeFocused();
+  await expect.poll(scrollTop).toBe(studyTop);
+});
+
+test('Study navigation and main screens fit phones, tablets and desktops in both themes', async ({ page }, testInfo) => {
+  test.setTimeout(150_000);
   await restoreSessions(page);
   const offlineReady = page.getByRole('status').filter({ hasText: 'StudyCompass is ready for offline use.' });
   await expect(offlineReady).toBeVisible();
@@ -109,9 +163,18 @@ test('four main screens fit narrow phones in light and dark mode', async ({ page
         const box = (await nav(page, screen).boundingBox())!;
         expect(box.height).toBeGreaterThanOrEqual(44);
         expect(box.y + box.height).toBeLessThanOrEqual(844);
-        if (width === 320 || width === 1280) {
+        if (width !== 390) {
           await page.screenshot({ path: testInfo.outputPath(`${screen.toLowerCase()}-${tone}-${width}.png`) });
         }
+      }
+      if (width !== 390) {
+        await openStudyGroup(page, 'French');
+        await expect(page.getByRole('heading', { name: 'French', exact: true })).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath(`study-group-${tone}-${width}.png`) });
+        await studyMode(page, 'Greetings Introductions').click();
+        await expect(page.getByRole('heading', { name: 'Greetings', exact: true })).toBeVisible();
+        expect(await page.locator('.shell').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await page.screenshot({ path: testInfo.outputPath(`study-set-${tone}-${width}.png`) });
       }
     }
   }

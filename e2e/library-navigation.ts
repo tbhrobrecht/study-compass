@@ -9,7 +9,7 @@ export async function openLibraryImport(page: Page) {
 
 export async function openLearningSet(page: Page, group: string, set: string) {
   await page.getByRole('button', { name: `Manage ${group}`, exact: true }).click();
-  await page.getByRole('button', { name: `Manage learning set ${set}`, exact: true }).click();
+  await page.getByRole('dialog', { name: group, exact: true }).getByRole('button', { name: `Manage learning set ${set}`, exact: true }).click();
 }
 
 export async function closeLibraryManagement(page: Page, group?: string) {
