@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import { IonIcon } from '@ionic/react';
 import { volumeMediumOutline } from 'ionicons/icons';
 import { browserSpeech } from '../platform/speech';
@@ -34,14 +34,16 @@ export function Pronunciation({ prompt, answer, automatic }: { prompt: SpokenTex
   </div>;
 }
 
-export function FlashcardSpeaker({ term, autoPrompt, disabled }: { term: SpokenText; autoPrompt?: SpokenText; disabled: boolean }) {
+export function FlashcardSpeaker({ term, autoPrompt, disabled, buttonRef }: {
+  term: SpokenText; autoPrompt?: SpokenText; disabled: boolean; buttonRef?: Ref<HTMLButtonElement>;
+}) {
   const { speech, status, setStatus } = usePronunciation(autoPrompt ?? term, !!autoPrompt);
   const hint = useId();
   const press = useRef<{ id: number; x: number; y: number; started: number; moved: boolean } | null>(null);
   const clickRate = useRef<number | null>(1);
   const play = (rate: number) => speech?.play(term.text, term.locale, setStatus, rate);
   return <>
-    <button className={`flashcard-tool icon-button ${status === 'playing' ? 'is-playing' : ''}`} aria-label="Pronounce term"
+    <button ref={buttonRef} className={`flashcard-tool icon-button ${status === 'playing' ? 'is-playing' : ''}`} aria-label="Pronounce term"
       aria-describedby={hint} disabled={!speech || disabled} title="Pronounce term · Hold for slower audio"
       onPointerDown={event => {
         if (!event.isPrimary || event.button !== 0) return;

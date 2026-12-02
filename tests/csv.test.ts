@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseCsv, exportCsv } from '../src/domain/csv';
 import { contentKey } from '../src/domain/model';
-import { vocabularyDetails } from '../src/domain/vocabulary';
+import { flashcardVocabulary, vocabularyDetails } from '../src/domain/vocabulary';
 import { card, now, question } from './fixtures';
 const header = 'question,option_a,option_b,option_c,option_d,correct_answer';
 
@@ -33,6 +33,26 @@ describe('legacy CSV import and validation', () => {
     expect(parseCsv('Word,Translation,Meaning\n书,Book,Book').errors[0].message).toContain('ambiguity');
     // Existing canonical formats may already use an alias as arbitrary metadata.
     expect(parseCsv('term,definition,word\nA,a,legacy').rows[0].metadata).toEqual({ word: 'legacy' });
+  });
+  it('formats flashcard readings, custom columns and legacy inline breakdowns without rewriting the import', () => {
+    const csv = 'Word,Meaning,Pinyin,Pronunciation,Level,Example Translation,Usage_notes,Mastered ☐,question_image\n'
+      + '同舟共济,Work together,tóng zhōu gòng jì,tóng zhōu gòng jì,Intermediate,'
+      + '"In a crisis, everyone must work together.\r\nLiteral breakdown: 同舟: share a boat; 共济: cross together",Formal,☐,sample.png';
+    const [draft] = parseCsv(csv).rows;
+    const original = { ...draft.metadata };
+    const { pronunciation, details } = flashcardVocabulary(draft.metadata);
+    expect(pronunciation).toBe('tóng zhōu gòng jì');
+    expect(details.map(({ label, value }) => [label, value])).toEqual([
+      ['Level', 'Intermediate'],
+      ['Example translation', 'In a crisis, everyone must work together.'],
+      ['Literal breakdown', '同舟: share a boat; 共济: cross together'],
+      ['Usage notes', 'Formal'],
+    ]);
+    expect(draft.metadata).toEqual(original);
+    const explicit = flashcardVocabulary({ ...draft.metadata, 'literal-breakdown': '同舟: share a boat; 共济: cross together' });
+    expect(explicit.details.filter(detail => detail.label === 'Literal breakdown')).toHaveLength(1);
+    const inline = flashcardVocabulary({ 'example translation': 'They finish together. Literal breakdown: en + semble' });
+    expect(inline.details.map(({ value }) => value)).toEqual(['They finish together.', 'en + semble']);
   });
   it('preserves quoted commas, multiline fields, escaped quotes, BOM and UTF-8 symbols', () => {
     const preview = parseCsv('\uFEFFterm,definition,formula\r\n"成本","First, line\r\nA ""quoted"" idea","π × ΔQ ≤ ∞"');

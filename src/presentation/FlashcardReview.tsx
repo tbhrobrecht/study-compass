@@ -4,8 +4,9 @@ import { arrowBackOutline, bookmark, bookmarkOutline, chevronBackOutline, chevro
 import type { Card, Item, Library, Session } from '../domain/model';
 import { cardSides } from '../domain/exercises';
 import { groupForDeck } from '../domain/categories';
+import { flashcardVocabulary } from '../domain/vocabulary';
 import { FlashcardSpeaker } from './Pronunciation';
-import { VocabularyDetails } from './VocabularyDetails';
+import { VocabularyDetailList } from './VocabularyDetails';
 
 type View = { kind: 'review' | 'overview' } | { kind: 'preview'; index: number; revealed: boolean };
 type Direction = -1 | 1;
@@ -21,7 +22,7 @@ const translate = (x: number) => `translate3d(${x}px, 0, 0)`;
 function useCardMotion(index: number) {
   const surface = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLElement>(null);
-  const prompt = useRef<HTMLHeadingElement>(null);
+  const top = useRef<HTMLDivElement>(null);
   const answer = useRef<HTMLDivElement>(null);
   const departureLayer = useRef<HTMLDivElement>(null);
   const departure = useRef<Departure | null>(null);
@@ -106,7 +107,7 @@ function useCardMotion(index: number) {
     card.querySelectorAll('[id]').forEach(element => element.removeAttribute('id'));
     card.querySelector('.question-text')?.classList.remove('question-text');
     const to = direction === 1 ? stage.left - surfaceBounds.right : stage.right - surfaceBounds.left;
-    const scrollTops = [prompt.current?.scrollTop ?? 0, answer.current?.scrollTop ?? 0];
+    const scrollTops = [top.current?.scrollTop ?? 0, answer.current?.scrollTop ?? 0];
     departure.current = { next, card, from: offset.current, to, scrollTops };
   }, [preference]);
 
@@ -117,7 +118,7 @@ function useCardMotion(index: number) {
     previous.current = index;
     const snapshot = departure.current;
     departure.current = null;
-    if (prompt.current) prompt.current.scrollTop = 0;
+    if (top.current) top.current.scrollTop = 0;
     if (answer.current) answer.current.scrollTop = 0;
     if (gestureRef.current?.axis === 'horizontal') return;
     settle(0);
@@ -126,7 +127,7 @@ function useCardMotion(index: number) {
       typeof snapshot.card.animate !== 'function') return;
     const { card, from, to, scrollTops } = snapshot;
     departureLayer.current.append(card);
-    card.querySelectorAll('.flashcard-term, .flashcard-answer').forEach((element, position) => {
+    card.querySelectorAll('.flashcard-top, .flashcard-answer').forEach((element, position) => {
       element.scrollTop = scrollTops[position];
     });
     flight.current = card.animate(
@@ -136,7 +137,7 @@ function useCardMotion(index: number) {
     flight.current.onfinish = () => { card.remove(); flight.current = null; };
   }, [clearFlight, index, preference, settle]);
   useEffect(() => () => { stop(); clearFlight(); }, [clearFlight, stop]);
-  return { surface, paper, prompt, answer, departureLayer, gestureRef, offset, draw, settle, interrupt, preference,
+  return { surface, paper, top, answer, departureLayer, gestureRef, offset, draw, settle, interrupt, preference,
     prepareDeparture, abandonDeparture };
 }
 
@@ -146,13 +147,19 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
 }) {
   const card = cards[index]!;
   const sides = cardSides(card, session.exercise);
+  const targetFirst = sides.promptSide === 'targetLocale';
+  const { pronunciation, details } = useMemo(() => flashcardVocabulary(card.metadata), [card.metadata]);
   const language = groupForDeck(library, card.deckId)?.language;
   const marked = library.bookmarks.some(entry => entry.id === card.id);
   const titleId = useId();
+  const translationId = useId();
   const answerId = useId();
+  const speaker = useRef<HTMLButtonElement>(null);
+  const lower = useRef<HTMLDivElement>(null);
+  const playOnClick = useRef(false);
   const [moves, setMoves] = useState<Direction[]>([]);
   const saving = useRef(false);
-  const { surface, paper, prompt, answer, departureLayer, gestureRef, offset, draw, settle, interrupt, preference,
+  const { surface, paper, top, answer, departureLayer, gestureRef, offset, draw, settle, interrupt, preference,
     prepareDeparture, abandonDeparture } = useCardMotion(index);
 
   const requestMove = useCallback((direction: Direction) => {
@@ -224,16 +231,21 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
     }
     if (cancelled || start.axis || Math.hypot(x, event.clientY - start.y) >= 8) return;
     const position = (event.clientX - bounds.left) / bounds.width;
-    // The central 75 percent turns the card. The outer strips extend through the gutters.
+    // The outer strips navigate. Within the card, the divider separates playback and reveal.
     if (position <= 0.125) requestMove(-1);
     else if (position >= 0.875) requestMove(1);
-    else if (!locked) onReveal();
+    else if (!locked && lower.current) {
+      if (event.clientY < lower.current.getBoundingClientRect().top) playOnClick.current = true;
+      else onReveal();
+    }
   };
 
   const isTool = (target: EventTarget | null) => target instanceof Element && !!target.closest('.flashcard-tool');
   const locked = busy || moves.length > 0;
+  const reading = pronunciation && <p className="flashcard-reading preserve">{pronunciation}</p>;
   return <div className="flashcard-stage"
     onPointerDown={event => {
+      playOnClick.current = false;
       if (!event.isPrimary || event.button !== 0 || isTool(event.target)) return;
       gestureRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY,
         started: event.timeStamp, base: 0 };
@@ -242,6 +254,12 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
     }}
     onPointerMove={onPointerMove} onPointerUp={endGesture}
     onPointerCancel={event => endGesture(event, true)}
+    onClick={() => {
+      if (!playOnClick.current) return;
+      playOnClick.current = false;
+      // Reuse the speaker during the native click so Safari still has user activation.
+      speaker.current?.click();
+    }}
     onLostPointerCapture={event => {
       if (event.target === event.currentTarget) endGesture(event, true);
     }}>
@@ -250,20 +268,24 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
         const neighbor = cards[index + direction];
         if (!neighbor) return null;
         const preview = cardSides(neighbor, session.exercise);
+        const previewReading = targetFirst ? flashcardVocabulary(neighbor.metadata).pronunciation : '';
         const locale = groupForDeck(library, neighbor.deckId)?.language?.[preview.promptSide];
         return <div key={direction} aria-hidden="true" className={`flashcard-paper flashcard-preview flashcard-preview-${direction === 1 ? 'next' : 'previous'}`}>
           <div className="flashcard-preview-tools" />
-          <div className="flashcard-content"><p className="flashcard-term preserve" lang={locale}>{preview.prompt}</p></div>
+          <div className="flashcard-content">
+            <div className="flashcard-top">
+              <p className="flashcard-term preserve" lang={locale}>{preview.prompt}</p>
+              {previewReading && <p className="flashcard-reading preserve">{previewReading}</p>}
+            </div>
+            <div className="flashcard-lower" />
+          </div>
         </div>;
       })}
       <article ref={paper} className="flashcard-paper flashcard-current" data-revealed={revealed}>
-        <button className="flashcard-turn" aria-label={revealed ? 'Hide translation' : 'Show translation'}
-          aria-describedby={titleId} aria-controls={answerId} aria-expanded={revealed} aria-disabled={locked || undefined}
-          onClick={() => { if (!locked) onReveal(); }} />
         <div className="flashcard-tools">
           {language && <FlashcardSpeaker key={card.id} term={{ text: card.term, locale: language.targetLocale }}
             autoPrompt={library.settings[0]?.autoPronounce ? { text: sides.prompt, locale: language[sides.promptSide] } : undefined}
-            disabled={locked} />}
+            disabled={locked} buttonRef={speaker} />}
           <button className={`flashcard-tool icon-button ${marked ? 'is-bookmarked' : ''}`}
             aria-label={marked ? 'Remove bookmark' : 'Bookmark flashcard'} aria-pressed={marked}
             disabled={locked} onClick={() => onBookmark(card)}>
@@ -271,13 +293,26 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
           </button>
         </div>
         <div className="flashcard-content">
-          <h1 ref={prompt} id={titleId} className="flashcard-term question-text preserve" lang={language?.[sides.promptSide]} tabIndex={0}>{sides.prompt}</h1>
-          <div ref={answer} id={answerId} className="flashcard-answer" hidden={!revealed} tabIndex={revealed ? 0 : undefined}>
-            {revealed && <>
-              <p className="flashcard-translation preserve" lang={language?.[sides.answerSide]}>{sides.answer}</p>
-              <VocabularyDetails metadata={card.metadata} />
-              {card.formula && <pre className="formula">{card.formula}</pre>}
-            </>}
+          <div ref={top} className="flashcard-top" role="group" aria-labelledby={titleId} tabIndex={0}>
+            <h1 id={titleId} className="flashcard-term question-text preserve" lang={language?.[sides.promptSide]}>{sides.prompt}</h1>
+            {targetFirst && reading}
+            <div id={translationId} hidden={!revealed}>
+              {revealed && <>
+                <p className="flashcard-translation preserve" lang={language?.[sides.answerSide]}>{sides.answer}</p>
+                {!targetFirst && reading}
+              </>}
+            </div>
+          </div>
+          <div ref={lower} className="flashcard-lower">
+            <button className="flashcard-turn" aria-label={revealed ? 'Hide translation' : 'Show translation'}
+              aria-describedby={titleId} aria-controls={`${translationId} ${answerId}`} aria-expanded={revealed}
+              aria-disabled={locked || undefined} onClick={() => { if (!locked) onReveal(); }} />
+            <div ref={answer} id={answerId} className="flashcard-answer" hidden={!revealed || (!details.length && !card.formula)} tabIndex={0}>
+              {revealed && <>
+                <VocabularyDetailList details={details} />
+                {card.formula && <pre className="formula">{card.formula}</pre>}
+              </>}
+            </div>
           </div>
         </div>
       </article>
