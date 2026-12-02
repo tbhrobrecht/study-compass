@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openLibraryAdd, openLibraryImport, openLearningSet, closeLibraryManagement } from './library-navigation';
+import { openNewGroup, openLibraryAdd, openLibraryImport, openLearningSet, closeLibraryManagement } from './library-navigation';
 import { offlineHost } from './offline-host';
 
 if (process.env.STUDYCOMPASS_RELEASE_TEST === '1') {
@@ -10,9 +10,8 @@ if (process.env.STUDYCOMPASS_RELEASE_TEST === '1') {
       await page.getByRole('heading', { name: 'Study', exact: true }).waitFor();
       const nav = (name: string) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click();
       await nav('Library');
-      await page.getByRole('navigation', { name: 'Learning category' }).getByRole('button', { name: 'Languages', exact: true }).click();
       await openLibraryAdd(page);
-      await page.getByRole('button', { name: 'New language' }).click();
+      await openNewGroup(page, 'Language');
       await page.getByLabel('Name', { exact: true }).fill('HSK6');
       await page.getByLabel('Target language tag').fill('zh-CN');
       await page.getByRole('button', { name: 'Save language' }).click();
@@ -25,7 +24,6 @@ if (process.env.STUDYCOMPASS_RELEASE_TEST === '1') {
       if (browserName !== 'webkit') await context.setOffline(true);
       await page.reload();
       await nav('Library');
-      await page.getByRole('navigation', { name: 'Learning category' }).getByRole('button', { name: 'Languages', exact: true }).click();
       await openLibraryImport(page);
       await page.getByLabel('Choose Excel or CSV file').setInputFiles('e2e/fixtures/hsk-synthetic.xlsx');
       await page.getByRole('combobox', { name: 'Worksheet', exact: true }).selectOption({ label: 'Vocabulary' });

@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { IonIcon } from '@ionic/react';
-import { arrowBackOutline, arrowForwardOutline, bookmark, bookmarkOutline, bulbOutline, layersOutline } from 'ionicons/icons';
+import { arrowBackOutline, arrowForwardOutline, bookmark, bookmarkOutline, bulbOutline } from 'ionicons/icons';
 import type { AnswerId, Attempt, Card, Item, Library, Question, Session } from '../domain/model';
 import { prompt, policies, typedAnswerLimit } from '../domain/model';
 import { cardSides, evaluateExercise, exerciseFor, isFlashcardReview } from '../domain/exercises';
 import { groupForDeck } from '../domain/categories';
-import { nextVocabularyHint, vocabularyCredit, vocabularyHintUsage, vocabularyQuestion, vocabularyResults } from '../domain/vocabulary-practice';
+import { nextDistractor, nextVocabularyHint, vocabularyCredit, vocabularyHintUsage, vocabularyQuestion, vocabularyResults } from '../domain/vocabulary-practice';
 import { FlashcardSpeaker, Pronunciation } from './Pronunciation';
 import { VocabularyDetails } from './VocabularyDetails';
 import { FlashcardReview } from './FlashcardReview';
@@ -34,12 +34,56 @@ function ChoiceOptions({ question, session, checked, practice = false, eliminate
   })}</div>;
 }
 
+function ChoicePractice({ session, item, library, busy, onExit, onBookmark, onHint, canHint, hinted, spoken, heading, scrolling, children, footer, progressText }: {
+  session: Session; item: Item; library: Library; busy: boolean;
+  onExit: () => void; onBookmark: (item: Item) => void; onHint: () => void; canHint: boolean; hinted: boolean;
+  spoken?: { text: string; locale: string }; heading: RefObject<HTMLHeadingElement | null>; scrolling: RefObject<HTMLDivElement | null>;
+  children: ReactNode; footer: ReactNode; progressText: string;
+}) {
+  const marked = library.bookmarks.some(mark => mark.id === item.id);
+  return <section className="vocabulary-practice">
+    <header className="flashcard-header">
+      <button className="text-button" disabled={busy} onClick={onExit}>
+        <IonIcon icon={arrowBackOutline} aria-hidden="true" /> Save &amp; leave
+      </button>
+      <progress aria-label="Session progress" value={session.index + Number(session.answered)} max={session.queue.length} />
+      <span className="meta">{progressText}</span>
+    </header>
+    <article className="flashcard-paper vocabulary-paper">
+      <div className="flashcard-tools">
+        <button className={`flashcard-tool icon-button ${hinted ? 'is-hinted' : ''}`} aria-label="Get a hint" title="Get a hint"
+          disabled={busy || !canHint} onClick={onHint}><IonIcon icon={bulbOutline} aria-hidden="true" /></button>
+        {spoken && <FlashcardSpeaker key={`${session.index}:${session.questionStartedAt}`} term={spoken} autoPrompt={library.settings[0]?.autoPronounce ? spoken : undefined} disabled={false} />}
+        <button className={`flashcard-tool icon-button ${marked ? 'is-bookmarked' : ''}`}
+          aria-label={marked ? 'Remove bookmark' : 'Bookmark question'} aria-pressed={marked}
+          disabled={busy} onClick={() => onBookmark(item)}>
+          <IonIcon icon={marked ? bookmark : bookmarkOutline} aria-hidden="true" />
+        </button>
+      </div>
+      <div ref={scrolling} className="vocabulary-scroll" tabIndex={session.answered ? 0 : undefined}>
+        <h1 ref={heading} className="flashcard-term question-text preserve" lang={spoken?.locale} tabIndex={-1}>{prompt(item)}</h1>
+        {children}
+      </div>
+    </article>
+    <div className="vocabulary-footer">{footer}</div>
+  </section>;
+}
+
+function EliminationStatus({ count }: { count: number }) {
+  return count > 0 && <span className="sr-only">{count} {count === 1 ? 'option' : 'options'} eliminated</span>;
+}
+
+function NextChoice({ label, busy, onNext }: { label: string; busy: boolean; onNext: () => void }) {
+  return <button className="primary icon-button vocabulary-next" aria-label={label} title={label} disabled={busy} onClick={onNext}>
+    <IonIcon icon={arrowForwardOutline} aria-hidden="true" />
+  </button>;
+}
+
 function VocabularyPractice({ session, card, question, library, busy, onHint, onChoose, onNext, onBookmark, onExit }: {
   session: Session; card: Card; question: Question; library: Library; busy: boolean;
   onHint: () => void; onChoose: (id: AnswerId) => void; onNext: () => void; onBookmark: (item: Item) => void; onExit: () => void;
 }) {
   const language = groupForDeck(library, card.deckId)?.language;
-  const marked = library.bookmarks.some(mark => mark.id === card.id);
   const spoken = language && { text: card.term, locale: language.targetLocale };
   const hints = session.vocabularyHints;
   const canHint = !!nextVocabularyHint(session, question);
@@ -70,41 +114,58 @@ function VocabularyPractice({ session, card, question, library, busy, onHint, on
     previousExample.current = hints?.example;
   }, [round, session.answered, hints?.example]);
 
-  return <section className="vocabulary-practice">
-    <header className="flashcard-header">
-      <button className="text-button" disabled={busy} onClick={onExit}><IonIcon icon={arrowBackOutline} aria-hidden="true" /> Save &amp; leave</button>
-      <progress aria-label="Session progress" value={session.index + Number(session.answered)} max={session.queue.length} />
-      <span className="meta">{session.index + 1} of {session.queue.length}</span>
-    </header>
-    <article className="flashcard-paper vocabulary-paper">
-      <div className="flashcard-tools">
-        <button className={`flashcard-tool icon-button ${usage.used ? 'is-hinted' : ''}`} aria-label="Get a hint" title="Get a hint"
-          disabled={busy || !canHint} onClick={onHint}><IonIcon icon={bulbOutline} aria-hidden="true" /></button>
-        {spoken && <FlashcardSpeaker key={round} term={spoken} autoPrompt={library.settings[0]?.autoPronounce ? spoken : undefined} disabled={false} />}
-        <button className={`flashcard-tool icon-button ${marked ? 'is-bookmarked' : ''}`}
-          aria-label={marked ? 'Remove bookmark' : 'Bookmark question'} aria-pressed={marked}
-          disabled={busy} onClick={() => onBookmark(card)}>
-          <IonIcon icon={marked ? bookmark : bookmarkOutline} aria-hidden="true" />
-        </button>
-      </div>
-      <div ref={scrolling} className="vocabulary-scroll" tabIndex={session.answered ? 0 : undefined}>
-        <h1 ref={heading} className="flashcard-term question-text preserve" lang={language?.targetLocale} tabIndex={-1}>{card.term}</h1>
-        <ChoiceOptions question={question} session={session} checked={session.answered} practice
-          eliminated={hints?.eliminated} locale={language?.referenceLocale} busy={busy} onSelect={onChoose} />
-        <div role="status">
-          {hints?.example && !session.answered && <p ref={example} className="vocabulary-example preserve" lang={language?.targetLocale}>{hints.example}</p>}
-          {!!hints?.eliminated.length && <span className="sr-only">{hints.eliminated.length} {hints.eliminated.length === 1 ? 'option' : 'options'} eliminated</span>}
-        </div>
-        {session.answered && <VocabularyDetails metadata={card.metadata} />}
-      </div>
-    </article>
-    <div className="vocabulary-footer">
+  return <ChoicePractice session={session} item={card} library={library} busy={busy} onExit={onExit} onBookmark={onBookmark}
+    onHint={onHint} canHint={canHint} hinted={usage.used > 0} spoken={spoken} heading={heading} scrolling={scrolling}
+    progressText={`${session.index + 1} of ${session.queue.length}`} footer={<>
       <div ref={feedback} tabIndex={-1} role="status" className={session.answered ? 'correct-text' : session.selected.length ? 'wrong-text' : 'meta'}>{message}</div>
-      {session.answered && <button className="primary icon-button vocabulary-next" aria-label={nextLabel} title={nextLabel} disabled={busy} onClick={onNext}>
-        <IonIcon icon={arrowForwardOutline} aria-hidden="true" />
-      </button>}
+      {session.answered && <NextChoice label={nextLabel} busy={busy} onNext={onNext} />}
+    </>}>
+    <ChoiceOptions question={question} session={session} checked={session.answered} practice
+      eliminated={hints?.eliminated} locale={language?.referenceLocale} busy={busy} onSelect={onChoose} />
+    <div role="status">
+      {hints?.example && !session.answered && <p ref={example} className="vocabulary-example preserve" lang={language?.targetLocale}>{hints.example}</p>}
+      <EliminationStatus count={hints?.eliminated.length ?? 0} />
     </div>
-  </section>;
+    {session.answered && <VocabularyDetails metadata={card.metadata} />}
+  </ChoicePractice>;
+}
+
+function AuthoredPractice({ session, question, library, attempts, busy, onExit, onBookmark, onSelect, onCheck, onNext }: {
+  session: Session; question: Question; library: Library; attempts: number; busy: boolean;
+  onExit: () => void; onBookmark: (item: Item) => void; onSelect: (id: AnswerId) => void; onCheck: () => void; onNext: () => void;
+}) {
+  const round = `${session.index}:${session.questionStartedAt}`;
+  const [hint, setHint] = useState<{ round: string; eliminated: AnswerId[] }>({ round, eliminated: [] });
+  const eliminated = hint.round === round ? hint.eliminated : [];
+  const distractor = !session.answered && nextDistractor(question, session, eliminated);
+  const scrolling = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const feedback = useRef<HTMLDivElement>(null);
+  const result = session.answered ? evaluateExercise(session, question, session.selected, null) : null;
+  useEffect(() => {
+    if (session.answered) {
+      feedback.current?.focus({ preventScroll: true });
+      feedback.current?.scrollIntoView({ block: 'nearest' });
+    } else {
+      if (scrolling.current) scrolling.current.scrollTop = 0;
+      heading.current?.focus({ preventScroll: true });
+    }
+  }, [round, session.answered]);
+
+  return <ChoicePractice session={session} item={question} library={library} busy={busy} onExit={onExit} onBookmark={onBookmark}
+    canHint={!!distractor} onHint={() => { if (distractor) setHint({ round, eliminated: [...eliminated, distractor] }); }}
+    hinted={eliminated.length > 0} heading={heading} scrolling={scrolling} progressText={`${attempts} reviewed`}
+    footer={result ? <><span /><NextChoice label="Next question" busy={busy} onNext={onNext} /></>
+      : <button className="primary full authored-check" disabled={busy || !session.selected.length} onClick={onCheck}>Check answer</button>}>
+    <p className="meta answer-instruction">{question.correct.length > 1 ? 'Select all that apply.' : 'Choose one answer.'}</p>
+    <ChoiceOptions question={question} session={session} checked={!!result} eliminated={eliminated} busy={busy} onSelect={onSelect} />
+    <div role="status"><EliminationStatus count={eliminated.length} /></div>
+    {result && <div className={`feedback ${result.perfect ? 'success' : ''}`} ref={feedback} tabIndex={-1} role="status">
+      <h2>{result.perfect ? 'Correct' : result.score > 0 ? 'Partial credit' : 'Incorrect'}</h2>
+      <p>{Math.round(result.score * 100)}% credit · {policies[session.policy].name}</p>
+      {question.explanation && <p className="preserve">{question.explanation}</p>}
+    </div>}
+  </ChoicePractice>;
 }
 
 export function SessionView({ session, library, busy, now, focused, onSelect, onReveal, onSubmit, onNext, onVocabularyChoice, onVocabularyHint, onMoveCard, onRate, onBookmark, onExit, onFinish }: {
@@ -133,9 +194,7 @@ export function SessionView({ session, library, busy, now, focused, onSelect, on
   const mistakes = attempts.filter(a => !a.perfect);
   const heading = useRef<HTMLHeadingElement>(null);
   const feedback = useRef<HTMLDivElement>(null);
-  const cardAnswer = useRef<HTMLDivElement>(null);
-  const focusTarget = session.status === 'active' && session.answered && !isExam ? feedback
-    : session.status === 'active' && session.revealed && !browse ? cardAnswer : heading;
+  const focusTarget = session.status === 'active' && session.answered && !isExam ? feedback : heading;
   const focusState = `${session.id}:${session.index}:${session.status}:${session.answered}:${session.revealed}`;
   const previousFocusState = useRef(focusState);
   useEffect(() => {
@@ -170,7 +229,7 @@ export function SessionView({ session, library, busy, now, focused, onSelect, on
     {mistakes.map(a => { const q = library.items.find(i => i.id === a.itemId); return q ? <div className="panel mistake" key={a.id}><p className="meta">{Math.round(a.score * 100)}% credit · {Math.round(a.responseMs / 1000)} seconds</p><h3>{q.kind === 'card' ? cardSides(q, session.exercise).prompt : prompt(q)}</h3>{q.kind === 'mcq' ? <><p>Your answer: {a.selected.map(id => q.options.find(o => o.id === id)?.text).join('; ') || 'Unanswered'}</p><p className="correct-text">Correct: {q.options.filter(o => q.correct.includes(o.id)).map(o => o.text).join('; ')}</p>{q.explanation && <p className="preserve">{q.explanation}</p>}</> : <>{a.typedAnswer !== undefined && <p className="preserve">Your answer: {a.typedAnswer}</p>}<p className="preserve">{cardSides(q, session.exercise).answer}</p>{q.formula && <pre>{q.formula}</pre>}</>}<button onClick={() => onBookmark(q)}>{library.bookmarks.some(b => b.id === q.id) ? 'Remove bookmark' : 'Bookmark'}</button></div> : null; })}
   </div>;
   if (browse) return <FlashcardReview key={session.id} session={session} library={library} busy={busy}
-    onMove={onMoveCard} onReveal={onReveal} onBookmark={onBookmark} onExit={onExit} />;
+    onMove={onMoveCard} onReveal={onReveal} onBookmark={onBookmark} onRate={onRate} onExit={onExit} />;
   if (!item) return <div className="panel"><h1 ref={heading} tabIndex={-1}>Material unavailable</h1><button onClick={onExit}>Back to Study</button></div>;
   if (vocabulary) {
     const question = vocabularyQuestion(session, library.items);
@@ -178,7 +237,8 @@ export function SessionView({ session, library, busy, now, focused, onSelect, on
       busy={busy} onHint={onVocabularyHint} onChoose={onVocabularyChoice} onNext={onNext} onBookmark={onBookmark} onExit={onExit} />
       : <div className="panel"><h1 ref={heading} tabIndex={-1}>Vocabulary unavailable</h1><button onClick={onExit}>Back</button></div>;
   }
-  const result = item.kind === 'mcq' && session.answered && !isExam ? evaluateExercise(session, item, session.selected, null) : null;
+  if (item.kind === 'mcq' && !isExam) return <AuthoredPractice session={session} question={item} library={library} attempts={attempts.length}
+    busy={busy} onExit={onExit} onBookmark={onBookmark} onSelect={onSelect} onCheck={() => onSubmit()} onNext={onNext} />;
   const remaining = session.deadline ? Math.max(0, Math.ceil((Date.parse(session.deadline) - now) / 1000)) : null;
   return <div className="practice page-stack">
     <div className="section-heading compact"><button className="text-button" disabled={focused && busy} onClick={onExit}><IonIcon icon={arrowBackOutline} /> Save & leave</button>{focused
@@ -198,18 +258,19 @@ export function SessionView({ session, library, busy, now, focused, onSelect, on
         answer={session.revealed || session.answered ? { text: sides.answer, locale: language[sides.answerSide] } : undefined}
         automatic={library.settings[0]?.autoPronounce ?? false} />}
       {item.kind === 'mcq' ? <><p className="muted answer-instruction">{item.correct.length > 1 ? 'Select all that apply.' : 'Choose one answer.'}</p>
-        <ChoiceOptions question={item} session={session} checked={!!result} busy={busy} onSelect={onSelect} />
-        {result && <div className={`feedback ${result.perfect ? 'success' : ''}`} ref={feedback} tabIndex={-1} role="status"><h2>{result.perfect ? 'Correct' : result.score > 0 ? 'Partial credit' : 'Incorrect'}</h2><p>{Math.round(result.score * 100)}% credit · {policies[session.policy].name}</p>{item.explanation && <p className="preserve">{item.explanation}</p>}</div>}
-      </> : typed ? (session.answered ? <div className={`feedback ${typedResult?.perfect ? 'success' : ''}`} ref={feedback} tabIndex={-1} role="status">
+        <ChoiceOptions question={item} session={session} checked={false} busy={busy} onSelect={onSelect} />
+      </> : session.answered ? <div className={`feedback ${typedResult?.perfect ? 'success' : ''}`} ref={feedback} tabIndex={-1} role="status">
         <h2>{typedResult?.perfect ? 'Correct' : 'Review the translation'}</h2>
         {typedResult?.typedAnswer !== undefined && <p className="preserve">Your answer: {typedResult.typedAnswer}</p>}
         <p className="definition preserve" lang={language && sides ? language[sides.answerSide] : undefined}>{sides?.answer}</p>
-      </div> : <TypedResponse key={session.questionStartedAt + ':' + session.index} busy={busy} onSubmit={onSubmit} />) : <>{session.revealed ? <div className="card-answer" ref={cardAnswer} tabIndex={-1}><p className="deck-label">Answer</p><p className="definition preserve" lang={language && sides ? language[sides.answerSide] : undefined}>{sides?.answer}</p>{item.formula && <pre className="formula">{item.formula}</pre>}</div> : <button className="reveal-zone" disabled={busy} onClick={onReveal}><IonIcon icon={layersOutline} /><span>Reveal answer</span></button>}</>}
+      </div> : <TypedResponse key={session.questionStartedAt + ':' + session.index} busy={busy} onSubmit={onSubmit} />}
       {item.kind === 'card' && (session.revealed || session.answered) && <VocabularyDetails metadata={item.metadata} />}
     </section>
-    {(item.kind === 'mcq' || session.revealed || (typed && session.answered)) && <div className="session-actions">
-      {typed ? <button className="primary full" disabled={busy} onClick={onNext}>Next question</button> : item.kind === 'card' ? <><p className="meta center">How well did you recall it?</p><div className="recall-grid">{(['again', 'hard', 'good', 'easy'] as const).map(r => <button className={r === 'again' ? 'again' : ''} key={r} disabled={busy} onClick={() => onRate(r)}>{r === 'again' ? 'Again' : r === 'hard' ? 'Hard' : r === 'good' ? 'Good' : 'Easy'}</button>)}</div><p className="meta center">“Again” cards return at the end of this session.</p></>
-      : <button className="primary full" disabled={busy || (!session.answered && !session.selected.length)} onClick={session.answered ? onNext : () => onSubmit()}>{busy ? 'Saving…' : session.answered ? 'Next question' : isExam ? (session.index === session.queue.length - 1 ? 'Save & finish exam' : 'Save & next question') : 'Check answer'}</button>}
+    {(isExam || (typed && session.answered)) && <div className="session-actions">
+      {typed ? <button className="primary full" disabled={busy} onClick={onNext}>Next question</button>
+        : <button className="primary full" disabled={busy || !session.selected.length} onClick={() => onSubmit()}>
+          {busy ? 'Saving…' : session.index === session.queue.length - 1 ? 'Save & finish exam' : 'Save & next question'}
+        </button>}
       {isExam && <button className="text-button full" disabled={busy} onClick={onFinish}>Finish exam now</button>}
     </div>}
   </div>;

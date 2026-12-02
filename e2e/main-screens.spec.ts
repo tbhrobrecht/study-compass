@@ -5,7 +5,6 @@ import { startSession } from '../src/domain/study';
 import { card, fixture, now } from '../tests/fixtures';
 
 const nav = (page: Page, name: string) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true });
-const category = (page: Page, name: string) => page.getByRole('navigation', { name: 'Learning category' }).getByRole('button', { name, exact: true });
 
 async function restoreSessions(page: Page) {
   const library = fixture();
@@ -23,7 +22,7 @@ async function restoreSessions(page: Page) {
     now, 2, 0, { type: 'flashcard-review', direction: 'reference-first' });
   const forward = startSession('cards', [other], { ...scope, deckId: 'travel' }, 'all-or-nothing', 'travel-review',
     now, 1, 0, { type: 'flashcard-review', direction: 'target-first' });
-  library.sessions.push({ ...reverse, index: 1, revealed: true, revision: 2 },
+  library.sessions.push({ ...reverse, index: 1, revealed: true, revision: 2, updatedAt: '2026-11-30T09:00:00.000Z' },
     { ...forward, updatedAt: '2026-11-29T09:00:00.000Z' });
   await page.goto('/');
   await nav(page, 'Settings').click();
@@ -35,41 +34,30 @@ async function restoreSessions(page: Page) {
   await nav(page, 'Study').click();
 }
 
-test('reopens the exact saved set and keeps categories scoped across reloads', async ({ page }) => {
+test('resumes only the latest session across both types and reopens its exact state', async ({ page }) => {
   await restoreSessions(page);
-  await expect(page.getByRole('region', { name: 'Saved study' })).toContainText('Accounting / Assets');
-  await category(page, 'Languages').click();
   const saved = page.getByRole('region', { name: 'Saved study' });
-  await expect(saved).toContainText('French / Travel');
-  await expect(saved).toContainText('Flashcards · Target → Reference · 1 of 1');
-  await saved.getByRole('button', { name: /Resume/ }).click();
-  await expect(page.getByRole('heading', { name: 'La gare' })).toBeVisible();
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
-
-  await saved.getByText('Other saved sessions (1)', { exact: true }).click();
-  const greetings = saved.getByRole('button', { name: /French \/ Greetings/ });
-  await expect(greetings).toContainText('Flashcards · Reference → Target · 2 of 2');
-  await greetings.click();
+  await expect(saved.getByRole('button')).toHaveCount(1);
+  await expect(saved).toContainText('French / Greetings');
+  await expect(saved).toContainText('Flashcards · Reference → Target');
+  await expect(saved).not.toContainText('2 of 2');
+  await expect(saved).not.toContainText('Resume');
+  await expect(page.getByText('Other saved sessions', { exact: false })).toHaveCount(0);
+  await saved.getByRole('button', { name: /Resume French/ }).click();
   const prompt = page.getByRole('heading', { name: 'Thank you', exact: true });
   await expect(prompt).toBeVisible();
   await expect(page.locator('.flashcard-translation')).toHaveText('Merci');
-  await page.reload(); // Travel is newer, but this tab had Greetings open.
+  await page.reload();
   await expect(prompt).toBeVisible();
   await expect(page.getByRole('button', { name: 'Hide translation' })).toBeVisible();
   await expect(page.getByText('2 of 2', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Study', exact: true })).toBeVisible();
-  await page.reload();
-  await expect(category(page, 'Languages')).toHaveAttribute('aria-pressed', 'true');
-  await expect(saved).toContainText('French / Travel');
 });
 
 test('Progress shows matching language and learning-set summaries without session history', async ({ page }) => {
   await restoreSessions(page);
-  await category(page, 'Languages').click();
   await nav(page, 'Progress').click();
 
-  const languages = page.getByRole('region', { name: 'By language' });
+  const languages = page.getByRole('region', { name: 'By group' });
   const sets = page.getByRole('region', { name: 'By learning set' });
   const french = languages.getByRole('listitem').filter({ hasText: 'French' });
   const greetings = sets.getByRole('listitem').filter({ hasText: 'Greetings' });
@@ -85,42 +73,31 @@ test('Progress shows matching language and learning-set summaries without sessio
   await expect(french.locator('p')).toHaveText(await greetings.locator('p').allTextContents());
 });
 
-test('accepts horizontal category swipes and ignores vertical, edge and control gestures', async ({ page }) => {
-  await page.goto('/');
-  await page.setViewportSize({ width: 390, height: 844 });
-  const heading = page.getByRole('heading', { name: 'Study', exact: true });
-  await expect(heading).toBeVisible();
-
-  async function swipe(target: string, start: number[], end: number[]) {
-    await page.locator(target).evaluate((element, [from, to]) => {
-      for (const [type, position] of [['touchstart', from], ['touchmove', to], ['touchend', to]] as const) {
-        const point = { identifier: 1, clientX: position[0], clientY: position[1], target: element };
-        const event = new Event(type, { bubbles: true });
-        Object.defineProperties(event, {
-          touches: { value: type === 'touchend' ? [] : [point] },
-          changedTouches: { value: [point] },
-        });
-        element.dispatchEvent(event);
-      }
-    }, [start, end]);
-  }
-
-  await swipe('.screen-heading h1', [200, 190], [170, 280]);
-  await swipe('.screen-heading h1', [380, 190], [165, 190]);
-  await swipe('.category-switch button:first-child', [260, 190], [165, 190]);
-  await expect(category(page, 'Subjects')).toHaveAttribute('aria-pressed', 'true');
-  await swipe('.screen-heading h1', [260, 190], [165, 195]);
-  await expect(category(page, 'Languages')).toHaveAttribute('aria-pressed', 'true');
-  await swipe('.screen-heading h1', [165, 195], [260, 190]);
-  await expect(category(page, 'Subjects')).toHaveAttribute('aria-pressed', 'true');
+test('Study, Library and Progress keep languages and subjects together', async ({ page }) => {
+  await restoreSessions(page);
+  await expect(page.getByRole('button', { name: /^Accounting/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^French/ })).toBeVisible();
+  await nav(page, 'Library').click();
+  await expect(page.getByRole('heading', { name: 'Accounting', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'French', exact: true })).toBeVisible();
+  await nav(page, 'Progress').click();
+  await expect(page.getByRole('heading', { name: 'Accounting', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'French', exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Learning category' })).toHaveCount(0);
 });
 
 test('four main screens fit narrow phones in light and dark mode', async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   await restoreSessions(page);
-  await category(page, 'Languages').click();
-  await page.getByRole('status').filter({ hasText: 'StudyCompass is ready for offline use.' })
-    .getByRole('button', { name: 'Dismiss' }).click();
+  const offlineReady = page.getByRole('status').filter({ hasText: 'StudyCompass is ready for offline use.' });
+  await expect(offlineReady).toBeVisible();
+  const studyHeading = page.getByRole('heading', { name: 'Study', exact: true });
+  const headingOffset = () => studyHeading.evaluate(element => element.getBoundingClientRect().top
+    - element.closest('.shell')!.getBoundingClientRect().top);
+  const headingWithNotice = await headingOffset();
+  await offlineReady.getByRole('button', { name: 'Dismiss' }).click();
+  expect(await headingOffset()).toBe(headingWithNotice);
+  await nav(page, 'Library').click();
   for (const tone of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: tone, reducedMotion: 'reduce' });
     for (const width of [320, 390, 768, 1280]) {

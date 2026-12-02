@@ -1,14 +1,14 @@
 import Papa from 'papaparse';
-import { contentKey, ItemSchema, type Draft, type Item, type AnswerId, validateQuestion } from './model';
+import { contentKey, ItemSchema, type Category, type Draft, type Item, type AnswerId, validateQuestion } from './model';
 import { normaliseAnswers } from './assessment';
-import { vocabularyAliases, vocabularyHeader } from './vocabulary';
+import { vocabularyAliases, vocabularyDetailHeaders, vocabularyHeader } from './vocabulary';
 
 export interface ImportIssue { row: number; message: string }
 export interface CsvPreview { kind: 'card' | 'mcq' | null; rows: Draft[]; errors: ImportIssue[]; warnings: string[]; duplicates: number; total: number }
 const vocabHeaders = ['term', 'definition'];
 const mcqHeaders = ['question', 'option_a', 'option_b', 'option_c', 'option_d', 'correct_answer'];
 
-export function parseCsv(text: string, existing: readonly Item[] = []): CsvPreview {
+export function parseCsv(text: string, existing: readonly Item[] = [], category?: Category): CsvPreview {
   const result: CsvPreview = { kind: null, rows: [], errors: [], warnings: [], duplicates: 0, total: 0 };
   const parsed = Papa.parse<string[]>(text.replace(/^\uFEFF/, ''), { skipEmptyLines: 'greedy', delimiter: ',' });
   result.errors.push(...parsed.errors.map(e => ({ row: (e.row ?? 0) + 1, message: e.message })));
@@ -18,14 +18,21 @@ export function parseCsv(text: string, existing: readonly Item[] = []): CsvPrevi
   if (new Set(headers).size !== headers.length || headers.some(h => !h)) result.errors.push({ row: 1, message: 'Headers must be nonempty and unique.' });
   const sources = vocabHeaders.map(field => headers.includes(field) ? [field] : headers.filter(h => vocabularyAliases[field as keyof typeof vocabularyAliases].includes(vocabularyHeader(h))));
   result.kind = mcqHeaders.every(h => headers.includes(h)) ? 'mcq' : sources.every(matches => matches.length) ? 'card' : null;
-  if (!result.kind) { result.errors.push({ row: 1, message: 'Expected term/word and definition/translation/English Translation, or question,option_a,option_b,option_c,option_d,correct_answer[,explanation].' }); return result; }
+  if (!result.kind) {
+    const cards = category === 'subjects' ? 'Subject flashcards need term and definition'
+      : 'Vocabulary needs term and definition (for example Word and English Translation)';
+    result.errors.push({ row: 1, message: `${cards}. Questions need ${mcqHeaders.join(', ')}.` });
+    return result;
+  }
   if (result.kind === 'card' && sources.some(matches => matches.length > 1)) {
     result.errors.push({ row: 1, message: 'Multiple columns map to term or definition. Keep one word column and one translation column to avoid ambiguity.' });
     return result;
   }
   const known = result.kind === 'card' ? [...sources.flat(), 'formula'] : [...mcqHeaders, 'explanation'];
   const extra = headers.filter(h => !known.includes(h));
-  if (extra.length) result.warnings.push(`Additional columns preserved as metadata: ${extra.join(', ')}.`);
+  const custom = category === 'languages' && result.kind === 'card'
+    ? extra.filter(h => !vocabularyDetailHeaders.has(vocabularyHeader(h))) : extra;
+  if (custom.length) result.warnings.push(`Additional columns preserved as metadata: ${custom.join(', ')}.`);
   if (extra.some(h => h.endsWith('_image'))) result.warnings.push('Legacy image references are preserved but images are not imported or displayed in this milestone.');
   const seen = new Set(existing.map(contentKey));
   result.total = data.length;
@@ -39,7 +46,8 @@ export function parseCsv(text: string, existing: readonly Item[] = []): CsvPrevi
       let draft: Draft;
       if (result.kind === 'card') {
         const term = values[sources[0][0]], definition = values[sources[1][0]];
-        if (!term || !definition) throw new Error('Term and definition are required.');
+        if (!term || !definition) throw new Error(category === 'languages'
+          ? 'Target text and translation are required.' : 'Term and definition are required.');
         draft = { kind: 'card', term, definition, formula: values.formula ?? '', metadata };
       } else {
         if (!values.question) throw new Error('Question text is required.');

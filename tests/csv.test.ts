@@ -7,6 +7,18 @@ import { card, now, question } from './fixtures';
 const header = 'question,option_a,option_b,option_c,option_d,correct_answer';
 
 describe('legacy CSV import and validation', () => {
+  it('validates headers for the selected type and keeps legacy aliases and fields portable', () => {
+    expect(parseCsv('term,formula\nElasticity,E', [], 'subjects').errors[0].message).toContain('Subject flashcards need term and definition');
+    expect(parseCsv('Word,Pinyin\n学习,xué xí', [], 'languages').errors[0].message).toContain('Word and English Translation');
+    const language = parseCsv('Word,English Translation,Pinyin\n学习,Study,xué xí', [], 'languages');
+    expect(language.rows[0]).toMatchObject({
+      kind: 'card', term: '学习', definition: 'Study', metadata: { pinyin: 'xué xí' },
+    });
+    expect(language.warnings).toEqual([]);
+    expect(parseCsv('term,definition,formula\nElasticity,Response,E', [], 'subjects').rows[0]).toMatchObject({
+      kind: 'card', formula: 'E',
+    });
+  });
   it('reads two-column vocabulary and optional formulas', () => {
     expect(parseCsv('term,definition\nA,a').rows).toEqual([{ kind: 'card', term: 'A', definition: 'a', formula: '', metadata: {} }]);
     expect(parseCsv('term,definition,formula\nX,x,x = y + 1').rows[0]).toMatchObject({ formula: 'x = y + 1' });
