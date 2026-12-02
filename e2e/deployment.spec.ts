@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { blockableProxy } from './network-proxy';
+import { loadExampleDeck, openStudyGroup, studyMode } from './study-navigation';
 
 const url = process.env.STUDYCOMPASS_DEPLOY_URL;
 if (url) {
@@ -41,8 +42,9 @@ if (url) {
     const page = await context.newPage();
     try {
     await page.goto(url);
-    await page.getByRole('button', { name: 'Try the example deck' }).click();
-    await page.getByRole('button', { name: 'Start Quick Practice' }).click();
+    await loadExampleDeck(page);
+    await openStudyGroup(page, 'Management foundations');
+    await studyMode(page, 'Practice').click();
     const question = await page.locator('.question-text').innerText();
     await page.locator('.answer').first().click();
     const selected = await page.locator('.answer[aria-pressed=true] .grow').innerText();

@@ -7,6 +7,7 @@ import { createBackup } from '../src/domain/backup';
 import { emptyLibrary } from '../src/domain/model';
 import { fixture } from '../tests/fixtures';
 import { parseCsv } from '../src/domain/csv';
+import { loadExampleDeck, openLibraryStudy, openStudyGroup, studyMode } from './study-navigation';
 
 test.skip(process.env.STUDYCOMPASS_SUPABASE_TEST !== '1', 'Opt-in isolated local Supabase browser tests');
 const nav=async(page:Page,name:string)=>page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name,exact:true}).click();
@@ -47,7 +48,7 @@ test('registration, explicit guest merge, two devices, offline replay, persisten
   const suffix=crypto.randomUUID();const email=`browser-${suffix}@example.test`;const other=`other-${email}`;const password=`Test-${suffix}-Aa1!`;const ids:string[]=[];
   const second=await browser.newContext({baseURL:'http://127.0.0.1:4173',viewport:page.viewportSize()});
   try{
-    await page.goto('/');await page.getByRole('button',{name:'Try the example deck'}).click();await nav(page,'Settings');
+    await page.goto('/');await loadExampleDeck(page);await nav(page,'Settings');
     await account(page).getByRole('button',{name:'Register instead'}).click();await account(page).getByLabel('Email',{exact:true}).fill(email);await account(page).getByLabel('Password',{exact:true}).fill(password);await account(page).getByRole('button',{name:'Create account',exact:true}).click();
     await signedIn(page, email);
     console.log('Browser registered; downloading account.');
@@ -64,11 +65,11 @@ test('registration, explicit guest merge, two devices, offline replay, persisten
     await reviewMerge.click();
     await page.getByRole('dialog',{name:'Review library merge'}).getByRole('button',{name:'Confirm merge'}).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);await expect(page.getByLabel('Account sync status')).toContainText('Up to date · 0 pending',{timeout:30000});
-    await nav(page,'Study');await expect(page.getByRole('button',{name:'Start Quick Practice'})).toBeEnabled();
-    const phone=await second.newPage();await phone.goto('/');await login(phone,email,password);await nav(phone,'Study');await expect(phone.getByRole('button',{name:'Start Quick Practice'})).toBeEnabled();
-    await page.reload();await signedIn(page, email);await nav(page,'Study');await expect(page.getByRole('button',{name:'Start Quick Practice'})).toBeEnabled();
+    await openStudyGroup(page,'Management foundations');await expect(studyMode(page,'Practice')).toBeEnabled();
+    const phone=await second.newPage();await phone.goto('/');await login(phone,email,password);await openStudyGroup(phone,'Management foundations');await expect(studyMode(phone,'Practice')).toBeEnabled();
+    await page.reload();await signedIn(page, email);await openStudyGroup(page,'Management foundations');await expect(studyMode(page,'Practice')).toBeEnabled();
     await context.setOffline(true);
-    await page.getByRole('button', { name: 'Start Quick Practice' }).click();
+    await studyMode(page,'Practice').click();
     const question = await page.locator('.question-text').innerText();
     const selected = page.getByRole('group', { name: 'Answer options' }).getByRole('button').first();
     await selected.click();
@@ -97,21 +98,21 @@ test('registration, explicit guest merge, two devices, offline replay, persisten
     await expect(resumedAnswer.locator('.grow')).toHaveText(answer);
     await expect(resumedAnswer).toHaveAttribute('aria-pressed', 'true');
     await phone.getByRole('button', { name: 'Save & leave' }).click();
-    await nav(phone,'Settings');await account(phone).getByRole('button',{name:'Sign out on this device'}).click();await expect(phone.getByRole('button',{name:'Try the example deck'})).toBeVisible();await expect(phone.getByLabel('Account sync status')).toHaveCount(0);
-    const created=await admin.auth.admin.createUser({email:other,password,email_confirm:true});ids.push(created.data.user!.id);await login(phone,other,password);await nav(phone,'Study');await expect(phone.getByRole('button',{name:'Try the example deck'})).toBeVisible();
+    await nav(phone,'Settings');await account(phone).getByRole('button',{name:'Sign out on this device'}).click();await expect(phone.getByText('No subjects or languages yet.')).toBeVisible();await expect(phone.getByLabel('Account sync status')).toHaveCount(0);
+    const created=await admin.auth.admin.createUser({email:other,password,email_confirm:true});ids.push(created.data.user!.id);await login(phone,other,password);await nav(phone,'Study');await expect(phone.getByText('No subjects or languages yet.')).toBeVisible();
     await nav(page,'Settings');await page.screenshot({path:testInfo.outputPath('account-settings.png'),fullPage:true});
     const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Download full backup'}).click();const backup=await downloadPromise;
     const restoreInput = page.getByLabel('Choose backup to restore');
     await expect(restoreInput).toBeEnabled();
     await restoreInput.setInputFiles((await backup.path())!);await page.getByRole('dialog',{name:'Review library merge'}).getByRole('button',{name:'Confirm merge'}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
     const sibling=await context.newPage();await sibling.goto('/');await signedIn(sibling, email);
-    await account(page).getByRole('button',{name:'Sign out on this device'}).click();await expect(sibling.getByRole('button',{name:'Try the example deck'})).toBeVisible();
+    await account(page).getByRole('button',{name:'Sign out on this device'}).click();await expect(sibling.getByText('No subjects or languages yet.')).toBeVisible();
     await nav(page,'Settings');await account(page).getByLabel('Email',{exact:true}).fill(email);await account(page).getByRole('button',{name:'Reset password',exact:true}).click();
     await expect(account(page).getByText(/a password reset email has been sent/)).toBeVisible();
     let messageId='';await expect.poll(async()=>{const mail=await page.request.get(`http://127.0.0.1:54334/api/v1/search?query=${encodeURIComponent(`to:${email}`)}`);const messages=await mail.json();messageId=messages.messages?.find((m:{Subject:string})=>/reset/i.test(m.Subject))?.ID??'';return !!messageId;}).toBe(true);
     const mail=await(await page.request.get(`http://127.0.0.1:54334/api/v1/message/${messageId}`)).json();const link=mail.HTML.match(/href="([^"]+)"/)?.[1]?.replace(/&amp;/g,'&');expect(new URL(link).origin).toBe(status.API_URL);
     await page.goto(link);await expect(account(page).getByRole('heading',{name:'Choose your new password'})).toBeVisible();const changedPassword=`Changed-${password}`;await account(page).getByLabel('New password',{exact:true}).fill(changedPassword);await account(page).getByRole('button',{name:'Update password',exact:true}).click();await expect(account(page).getByText('Password updated.',{exact:true})).toBeVisible();expect((await publicClient.auth.signInWithPassword({email,password:changedPassword})).error).toBeNull();await sibling.close();
-    await account(page).locator('summary').filter({hasText:/^Delete account$/}).click();await account(page).getByLabel('Current password',{exact:true}).fill(changedPassword);await account(page).getByLabel('Type DELETE to confirm',{exact:true}).fill('DELETE');await account(page).getByRole('button',{name:'Permanently delete account',exact:true}).click();await expect(page.getByRole('button',{name:'Try the example deck'})).toBeVisible();
+    await account(page).locator('summary').filter({hasText:/^Delete account$/}).click();await account(page).getByLabel('Current password',{exact:true}).fill(changedPassword);await account(page).getByLabel('Type DELETE to confirm',{exact:true}).fill('DELETE');await account(page).getByRole('button',{name:'Permanently delete account',exact:true}).click();await expect(page.getByText('No subjects or languages yet.')).toBeVisible();
     expect((await admin.from('study_items').select('*').eq('owner_id',ids[0])).data).toEqual([]);expect((await admin.auth.admin.getUserById(ids[1])).data.user?.id).toBe(ids[1]);
   }catch(error){console.log('Account screen errors:',await page.getByRole('alert').allTextContents().catch(()=>[]));throw error;}finally{
     await context.setOffline(false);await second.close();
@@ -144,7 +145,7 @@ test('keeps sending vocabulary progress while the sync controls are hidden', asy
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByLabel('Account sync status')).toContainText('Up to date · 0 pending');
     await nav(page, 'Library');
-    await page.getByRole('button', { name: 'Practice Basics' }).click();
+    await openLibraryStudy(page, 'Basics', 'Practice');
     await expect(page.getByRole('button', { name: 'Sync now' })).toBeHidden();
     const wrong = await page.locator('.question-text').innerText() === 'Bonjour' ? 'Thank you' : 'Hello';
     await page.getByRole('group', { name: 'Answer options' }).getByText(wrong, { exact: true }).click();
@@ -187,7 +188,7 @@ test.describe('full-size account restore',()=>{
         }
         await route.continue();
       });
-      const source=fixture();const library={...emptyLibrary(),subjects:source.subjects,decks:source.decks.map(d=>({...d,lectureId:null})),items:Array.from({length:336},(_,i)=>({...structuredClone(source.items[0]),id:`browser-bulk-${i}`,question:`Synthetic browser question ${i}`}))};
+      const source=fixture();const library={...emptyLibrary(),subjects:source.subjects,decks:source.decks,lectures:source.lectures,items:Array.from({length:336},(_,i)=>({...structuredClone(source.items[0]),id:`browser-bulk-${i}`,question:`Synthetic browser question ${i}`}))};
       await page.getByLabel('Choose backup to restore').setInputFiles({name:'synthetic-bulk.json',mimeType:'application/json',buffer:Buffer.from(createBackup(library,new Date().toISOString()))});
       await page.getByRole('dialog',{name:'Review library merge'}).getByRole('button',{name:'Confirm merge'}).click();
       await expect(page.getByRole('dialog')).toHaveCount(0,{timeout:30000});
@@ -196,12 +197,12 @@ test.describe('full-size account restore',()=>{
       // actual completion and material counts, not the initial idle snapshot.
       await expect(page.getByLabel('Account sync status')).toContainText('Up to date · 0 pending',{timeout:90000});
       await nav(page, 'Library');
-      await openLearningSet(page, 'Accounting', 'Assets');
+      await openLearningSet(page, 'Accounting', 'Assets · Week 1');
       await page.getByText('View & export', { exact: true }).click();
       await expect(page.getByText('Showing 50 of 336 matching items')).toBeVisible();
       const phone=await second.newPage();await phone.goto('/');await login(phone,email,password);await nav(phone,'Library');
-      await expect(phone.getByRole('button', { name: 'Practice Assets' })).toBeEnabled({ timeout: 90_000 });
-      await openLearningSet(phone, 'Accounting', 'Assets');
+      await expect(phone.getByRole('button', { name: 'Study Assets · Week 1' })).toBeEnabled({ timeout: 90_000 });
+      await openLearningSet(phone, 'Accounting', 'Assets · Week 1');
       await phone.getByText('View & export', { exact: true }).click();
       await expect(phone.getByText('Showing 50 of 336 matching items')).toBeVisible({ timeout: 90_000 });
       await closeLibraryManagement(phone, 'Accounting');

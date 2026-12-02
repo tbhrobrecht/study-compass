@@ -34,25 +34,25 @@ The Network URL from the development server can preview the UI over local Wi-Fi 
 
 ## Study
 
-Choose **Subjects** or **Languages** in Study, Library, and Progress. Both categories support flashcards and questions. Languages adds bidirectional translation, typed answers, and pronunciation. See [learning categories](docs/learning-categories.md).
+Study, Library, and Progress show subjects and languages together. Both types support flashcards and questions. Language sets also support vocabulary practice, typed answers, translation direction, and pronunciation. See [learning categories](docs/learning-categories.md).
 
-- **Study:** start Quick Practice immediately, reveal and rate flashcards, or configure a mock exam. Expand **Choose what to practise** for language or subject, topic, learning set, incorrect-question and bookmark filters. Filters apply to new sessions; an existing session resumes its saved selection and policy.
-- **Quick Practice:** choose answers, tap **Check answer**, read feedback, then tap **Next question**. Multi-answer questions allow several selections. Option order is randomised once per question and stored; True/False remains fixed. Practice cycles indefinitely.
-- **Flashcards:** tap the card or **Reveal answer**. Rate Again, Hard, Good or Easy. Again cards return at the end until remembered. Every rating is stored. This milestone does not schedule SM-2 reviews.
-- **Mock exam:** choose a language or subject, topic and learning set, question count, time limit (0 = none) and scoring policy. The count is capped to available unique questions. No feedback appears during the exam. Finishing grades the saved current selection and records unanswered questions with zero points. Timers continue while closed; expiry is checked on reopening.
-- **Progress:** language, subject, and learning set statistics, seven-day activity, recall/score history, saved sessions, exam results and mistake review. Exact recall is tracked separately from partial credit.
-- Sessions automatically resume on startup. **Save & leave** returns home without discarding them; the home Resume action opens the most recently updated active session in the selected category. Other sessions remain in Progress.
+- **Study:** choose a subject or language and then a learning set. If there is one set, its study modes open immediately. **Study options** remembers focus, translation direction, and scoring where they apply, separately for each set on this device.
+- **Practice:** work through authored multiple-choice questions or practise vocabulary. Authored questions support multiple selections, fixed True/False order, and saved answer order. Vocabulary practice prioritises missed material in the set.
+- **Flashcards:** tap to reveal and swipe to move between cards. Subject flashcards include recall ratings and formulas. Cards rated **Again** return at the end.
+- **Mock exam:** choose the question count, time limit and scoring policy within the selected set. The count is capped to available unique questions. Results appear at the end and unanswered questions score zero. Timers continue while closed.
+- **Progress:** review group and learning-set performance and seven-day activity. Exact recall and partial credit are tracked separately.
+- **Resume:** the Study home opens the latest active session by its saved ID. **Save & leave** returns to the previous study page. Reloading an open session restores its saved state.
 
 ## Import existing material
 
-1. In **Library**, create a language or subject, optionally a topic, then a learning set.
-2. Choose the destination learning set under **Import a CSV**, then select a UTF-8 CSV file from Windows or the iPhone Files picker.
+1. In **Library**, use **Add content** to create a learning set under a subject or language.
+2. Open **Import file**, choose the destination set and select a UTF-8 CSV or Excel workbook.
 3. Review the row preview, errors, metadata warnings and duplicate count. Fix all errors before importing; partial invalid files are never committed.
 4. Tap **Import … new items**. Existing IDs, answers and review history remain intact. Importing the same content into another deck creates an independent study set.
 
 Both two-column vocabulary and optional formula formats work, as do original and explanation-extended MCQ files. Standard quoted commas, escaped quotes, multiline text and mathematical symbols are supported. Download example files from the import panel, or see [CSV formats](docs/csv-formats.md).
 
-Use **Edit** to rename or reorganise your collection. Move a learning set by changing its language or subject and topic. Move sets out of a topic before changing its language or subject. Under a learning set’s **View & export**, export questions or cards as separate CSV files. CSV exports contain content and retained legacy metadata; full StudyCompass progress travels in JSON backups.
+Tap a learning set in Library to edit, add material, or open **View & export** for separate CSV exports. Existing topic names appear as context beside their learning sets. Older backups and devices retain the original topic records and IDs. Full StudyCompass progress travels in JSON backups.
 
 ## Back up and restore
 

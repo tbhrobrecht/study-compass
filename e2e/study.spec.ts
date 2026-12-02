@@ -1,16 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
 import { openNewGroup, openLibraryAdd, openLearningSet, closeLibraryManagement } from './library-navigation';
+import { loadExampleDeck, openLibraryStudy, openStudyGroup } from './study-navigation';
 import { offlineHost } from './offline-host';
 
 async function example(page: Page, url = '/') {
   await page.goto(url);
-  // A late offline-ready banner can move a pointer target between mouse-down
-  // and mouse-up, even after Playwright's pre-click stability check succeeds.
   const offlineReady = page.getByRole('status').filter({ hasText: 'StudyCompass is ready for offline use.' });
   await expect(offlineReady).toBeVisible();
   await offlineReady.getByRole('button', { name: 'Dismiss', exact: true }).click();
-  await page.getByRole('button', { name: 'Try the example deck' }).press('Enter');
-  await expect(page.getByRole('button', { name: 'Start Quick Practice' })).toBeEnabled();
+  await loadExampleDeck(page);
+  await openStudyGroup(page, 'Management foundations');
+  await expect(page.getByRole('heading', { name: 'A first look' })).toBeVisible();
 }
 async function nav(page: Page, name: string) { await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click(); }
 
@@ -18,7 +18,7 @@ test('quick practice persists selections, feedback and bookmarks through an offl
   const host = await offlineHost();
   try {
   await example(page, host.url);
-  await page.getByRole('button', { name: 'Start Quick Practice' }).click();
+  await page.getByRole('button', { name: 'Practice', exact: true }).click();
   const heading = await page.locator('.question-text').innerText();
   const answer = page.locator('.answer').first();
   const answerText = await answer.locator('.grow').innerText();
@@ -52,12 +52,9 @@ test('imports both legacy CSV types with validation, duplicates and export', asy
   await openNewGroup(page, 'Subject');
   await page.getByLabel('Name', { exact: true }).fill('Microeconomics');
   await page.getByRole('button', { name: 'Save subject' }).click();
-  await page.getByRole('button', { name: 'New topic', exact: true }).click();
-  await page.getByLabel('Name', { exact: true }).fill('Supply & demand');
-  await page.getByRole('button', { name: 'Save topic' }).click();
   await page.getByRole('button', { name: 'New learning set', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Week 1');
-  await page.getByRole('combobox', { name: 'Topic', exact: true }).selectOption({ label: 'Supply & demand' });
+  await expect(page.getByRole('combobox', { name: 'Topic', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Save learning set' }).click();
   await page.getByRole('button', { name: 'Import file', exact: true }).click();
   await page.getByLabel('Destination learning set').selectOption({ label: 'Microeconomics / Week 1' });
@@ -88,7 +85,7 @@ test('imports both legacy CSV types with validation, duplicates and export', asy
   await page.getByRole('button', { name: 'Export cards', exact: true }).click();
   const download = await downloadPromise; expect(download.suggestedFilename()).toBe('Week 1-card.csv');
   await closeLibraryManagement(page, 'Microeconomics');
-  await page.getByRole('button', { name: 'Practice Week 1', exact: true }).click();
+  await openLibraryStudy(page, 'Week 1', 'Practice');
   await expect(page.locator('.answer').first()).toContainText('True');
   await expect(page.locator('.answer').nth(1)).toContainText('False');
   await page.getByRole('button', { name: 'Get a hint' }).click();
@@ -139,6 +136,7 @@ test('timed exam expires after being left and resumed', async ({ page }) => {
   await page.getByRole('button', { name: 'Start mock exam' }).click();
   await page.getByRole('button', { name: 'Save & leave' }).click();
   await page.clock.fastForward(61_000);
+  await nav(page, 'Study');
   await page.getByRole('button', { name: /Resume/ }).click();
   await expect(page.getByRole('heading', { name: 'Exam complete' })).toBeVisible();
   await expect(page.getByText('0.00 / 2 points', { exact: false })).toBeVisible();
@@ -167,18 +165,18 @@ test('layouts fit narrow and wide screens with accessible touch controls', async
   await example(page);
   for (const width of [320, 390, 430, 1280]) {
     await page.setViewportSize({ width, height: 844 });
-    await expect(page.getByRole('button', { name: 'Start Quick Practice' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Practice', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(await page.locator('.shell').evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
-    const size = await page.getByRole('button', { name: 'Start Quick Practice' }).boundingBox(); expect(size!.height).toBeGreaterThanOrEqual(44);
+    const size = await page.getByRole('button', { name: 'Practice', exact: true }).boundingBox(); expect(size!.height).toBeGreaterThanOrEqual(44);
     await nav(page, 'Library');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(await page.locator('.shell').evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
-    await nav(page, 'Study');
+    await openStudyGroup(page, 'Management foundations');
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: test.info().outputPath('home-mobile.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Start Quick Practice' }).click();
+  await page.getByRole('button', { name: 'Practice', exact: true }).click();
   await page.screenshot({ path: test.info().outputPath('practice-mobile.png'), fullPage: true });
   const answers = page.locator('.answer');
   for (const a of await answers.all()) { const b = await a.boundingBox(); expect(b!.height).toBeGreaterThanOrEqual(44); }
@@ -212,26 +210,34 @@ test('header theme switch and settings stay in sync with the device preference',
   await expect(root).not.toHaveClass(/ion-palette-dark/);
 });
 
-test('subject shortcuts show which material will be practised', async ({ page }) => {
+test('remembers contextual study options and hides unavailable modes', async ({ page }) => {
   await example(page);
-  const subject = page.getByRole('button', { name: /^Management foundations/ });
-  await subject.click();
-  const filters = page.locator('summary').filter({ hasText: 'Choose what to practise' });
-  await expect(filters).toBeFocused();
-  await expect(filters).toContainText('Management foundations');
-  await expect(subject).toHaveAttribute('aria-pressed', 'true');
-  await filters.click();
+  await page.getByText('Study options', { exact: true }).click();
   await page.getByLabel('Focus').selectOption('bookmarked');
-  await expect(filters).toContainText('Bookmarked');
-  await expect(page.getByRole('button', { name: 'Start Quick Practice' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Clear filters' }).click();
-  await expect(subject).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.getByRole('button', { name: 'Start Quick Practice' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Practice', exact: true })).toHaveCount(0);
+  await expect(page.getByText('No material matches this focus.')).toBeVisible();
+  await page.getByLabel('Scoring policy').selectOption('positive');
+  await expect(page.getByLabel('Translation direction')).toHaveCount(0);
+  await page.reload();
+  await openStudyGroup(page, 'Management foundations');
+  await expect(page.getByRole('button', { name: 'Practice', exact: true })).toHaveCount(0);
+  await page.locator('summary').filter({ hasText: 'Study options' }).click();
+  await expect(page.getByLabel('Focus')).toHaveValue('bookmarked');
+  await expect(page.getByLabel('Scoring policy')).toHaveValue('positive');
+  await page.getByLabel('Focus').selectOption('all');
+  await expect(page.getByRole('button', { name: 'Practice', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Mock exam', exact: true }).click();
+  await page.getByLabel('Question count').fill('2');
+  await page.getByLabel('Time limit (minutes)').fill('6');
+  await page.getByRole('button', { name: 'Back to A first look', exact: true }).click();
+  await page.getByRole('button', { name: 'Mock exam', exact: true }).click();
+  await expect(page.getByLabel('Question count')).toHaveValue('2');
+  await expect(page.getByLabel('Time limit (minutes)')).toHaveValue('6');
 });
 
 test('keyboard focus follows answer feedback and the next question', async ({ page }) => {
   await example(page);
-  await page.getByRole('button', { name: 'Start Quick Practice' }).click();
+  await page.getByRole('button', { name: 'Practice', exact: true }).click();
   const answer = page.getByRole('group', { name: 'Answer options' }).getByRole('button').first();
   await answer.press('Space');
   await expect(answer).toHaveAttribute('aria-pressed', 'true');

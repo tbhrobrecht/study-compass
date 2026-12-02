@@ -1,6 +1,6 @@
 # Learning categories
 
-Study, Library, and Progress share a category selector. In the Library, create a language or subject, add optional topics, then create learning sets. Edit a set to rename it, assign a topic, or move it within its category. Move sets out of a topic before moving the topic to another language or subject. Use **Add material** or import Excel (`.xlsx`) or CSV. Vocabulary accepts `term`/`Word` for the target text and `definition`/`English Translation` for its translation; see [supported headers and optional language details](csv-formats.md). Imports retain the existing duplicate rules. CSV carries items, while JSON backups carry the hierarchy and review history.
+Study, Library, and Progress show subjects and languages together. Open a subject or language in Study, then choose a learning set and a mode. A single set opens directly. Preferences such as bookmarked or missed material are saved per set on the current device. Library manages subjects, languages, and sets. Use **Add material** or import Excel (`.xlsx`) or CSV. The existing duplicate rules apply. See [supported headers and optional language details](csv-formats.md).
 
 Open **View & export** to browse a learning set. Material is rendered on demand in batches of 50; **Show more items** reveals the next batch. Search always checks the whole set, including items outside the visible batch. This keeps large vocabulary libraries usable while retaining complete exports.
 
@@ -10,6 +10,7 @@ Translation sessions expose playback for the prompt and for the answer once it i
 
 ## Architecture and migration
 
+- The current navigation reads old topic associations as optional context on learning sets. It keeps existing deck and topic records, names and identifiers. Opening the new UI generates no migration writes or sync operations. New learning sets use a null topic reference. Saved sessions continue to use their persisted queues, filters and revisions, including historical topic scopes. Backups and cloud payloads keep their existing formats.
 - An optional `language` object on the existing top-level record identifies Languages. Without it a record belongs to Subjects. Topic and learning set IDs, material, attempts, bookmarks and saved sessions retain their existing table keys.
 - Dexie v4 keeps the v3 table schema. Legacy rows use their existing shape and defaults. The upgrade makes no data writes and creates no sync operations. JSON export uses backup v2. The reader accepts v1 and v2 and validates relationships and scores before merging.
 - The exercise registry defines category availability, item kind, interaction, session lifecycle and settings. Translation settings are an optional discriminated session payload. Typed translation and recall share queueing, revision checks, bookmarking, results and progress. Their evaluators share the existing attempt format with a typed-response field for exact translation. The choice path still uses the original MCQ evaluator.

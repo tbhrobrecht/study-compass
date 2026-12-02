@@ -182,7 +182,7 @@ describe('vocabulary practice', () => {
     expect(vocabularyQueue([oui, non, merci, bonjour], history, t(4))[0].id).toBe(bonjour.id);
     expect(vocabularyQueue([non], history, t(3))).toEqual([non]);
     expect(selectExerciseItems({ ...library(), attempts: history }, { ...filter, target: 'incorrect' }, 'languages', 'vocabulary-practice')).toEqual([bonjour]);
-    expect(selectExerciseItems({ ...library(), attempts: history }, { ...filter, target: 'incorrect' }, 'languages', 'flashcard-review')).toEqual(library().items);
+    expect(selectExerciseItems({ ...library(), attempts: history }, { ...filter, target: 'incorrect' }, 'languages', 'flashcard-review')).toEqual([bonjour]);
   });
 
   it('makes forced choices unscored and remaps saved distractor identities during a library merge', () => {

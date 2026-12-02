@@ -2,7 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { createBackup } from '../src/domain/backup';
 import { emptyLibrary, type Library } from '../src/domain/model';
 import { card, now } from '../tests/fixtures';
-import { closeLibraryManagement, openLearningSet, openLibraryAdd } from './library-navigation';
+import { closeLibraryManagement, openLibraryAdd } from './library-navigation';
+
+import { openLibraryStudy, studyMode } from './study-navigation';
 
 const nav = (page: Page, name: string) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true });
 
@@ -85,10 +87,10 @@ test('creates both set types in one manager and validates their file headers', a
   await expect(dialog.getByText(/Imported 1 new items/)).toBeVisible();
   await closeLibraryManagement(page);
   await expect(page.getByRole('heading', { name: 'Physics' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Flashcards for Basics' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Study Basics', exact: true })).toBeEnabled();
 });
 
-test('keeps set management off the collection and launches each exact set', async ({ page }, testInfo) => {
+test('keeps management contextual and opens study modes for the exact set', async ({ page }, testInfo) => {
   const library = emptyLibrary();
   library.subjects = [
     { id: 'french', name: 'French', language: { targetLocale: 'fr', referenceLocale: 'en' } },
@@ -117,7 +119,8 @@ test('keeps set management off the collection and launches each exact set', asyn
   await page.screenshot({ path: testInfo.outputPath('library-add-content.png') });
   await closeLibraryManagement(page);
 
-  await openLearningSet(page, 'French', 'B2');
+  const setOpener = studyMode(page, 'Manage learning set B2');
+  await setOpener.click();
   const management = page.getByRole('dialog', { name: 'B2' });
   await expect(management.getByRole('heading', { name: 'B2', exact: true })).toBeFocused();
   await expect(page.getByRole('button', { name: 'Add material' })).toBeVisible();
@@ -128,11 +131,14 @@ test('keeps set management off the collection and launches each exact set', asyn
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('B2 review');
   await page.getByRole('button', { name: 'Save learning set' }).click();
   await expect(page.getByRole('dialog', { name: 'B2 review' })).toBeVisible();
-  await closeLibraryManagement(page, 'French');
+  await closeLibraryManagement(page);
+  await expect(studyMode(page, 'Manage learning set B2 review')).toBeFocused();
 
-  await page.getByRole('button', { name: 'Practice B2 review', exact: true }).click();
+  await openLibraryStudy(page, 'B2 review', 'Practice');
   await expect(page.getByRole('heading', { name: 'Merci', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Save & leave' }).click();
-  await page.getByRole('button', { name: 'Flashcards for B1', exact: true }).click();
+  await studyMode(page, 'Back to French').click();
+  await studyMode(page, 'B1').click();
+  await studyMode(page, 'Flashcards').click();
   await expect(page.getByRole('heading', { name: 'Bonjour', exact: true })).toBeVisible();
 });

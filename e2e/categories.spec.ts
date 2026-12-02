@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createBackup } from '../src/domain/backup';
 import { parseCsv } from '../src/domain/csv';
 import { emptyLibrary } from '../src/domain/model';
+import { loadExampleDeck, openLibraryStudy, openStudyGroup, studyMode } from './study-navigation';
 import { offlineHost } from './offline-host';
 
 const mainNav = (page: Page, name: string) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click();
@@ -18,12 +19,8 @@ async function addLanguage(page: Page) {
   await page.getByLabel('Name', { exact: true }).fill('French');
   await page.getByLabel('Target language tag').fill('fr-FR');
   await page.getByRole('button', { name: 'Save language' }).click();
-  await page.getByRole('button', { name: 'New topic' }).click();
-  await page.getByLabel('Name', { exact: true }).fill('Travel');
-  await page.getByRole('button', { name: 'Save topic' }).click();
   await page.getByRole('button', { name: 'New learning set' }).click();
   await page.getByLabel('Name', { exact: true }).fill('Greetings');
-  await page.getByRole('combobox', { name: 'Topic', exact: true }).selectOption({ label: 'Travel' });
   await page.getByRole('button', { name: 'Save learning set' }).click();
   await closeLibraryManagement(page);
   await openLearningSet(page, 'French', 'Greetings');
@@ -37,12 +34,12 @@ async function addLanguage(page: Page) {
 
 test('scopes practice by group and persists reverse typed results across a reload', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Try the example deck' }).click();
+  await loadExampleDeck(page);
   await addLanguage(page);
   await expect(page.getByRole('heading', { name: 'Management foundations' })).toBeVisible();
-  await mainNav(page, 'Study');
-  await page.getByRole('button', { name: /^French/ }).click();
-  await expect(page.getByRole('button', { name: 'Start Quick Practice' })).toBeDisabled();
+  await openStudyGroup(page, 'French');
+  await expect(studyMode(page, 'Mock exam')).toHaveCount(0);
+  await page.getByText('Study options', { exact: true }).click();
   await page.getByLabel('Translation direction').selectOption('reference-first');
   await page.getByRole('button', { name: /^Typed translation/ }).click();
   await expect(page.locator('.question-text')).toHaveText('Hello');
@@ -79,7 +76,8 @@ test('pronounces the original term once per tap or long press and stops when lea
   await mainNav(page, 'Settings');
   await page.getByLabel('Automatically pronounce translation prompts').click();
   await expect(page.getByLabel('Automatically pronounce translation prompts')).toBeChecked();
-  await mainNav(page, 'Study');
+  await openStudyGroup(page, 'French');
+  await page.getByText('Study options', { exact: true }).click();
   await page.getByLabel('Translation direction').selectOption('reference-first');
   await page.getByRole('button', { name: /^Flashcards/ }).click();
   const events = () => page.evaluate(() => (window as unknown as { spokenEvents: string[] }).spokenEvents);
@@ -137,7 +135,7 @@ test('language flashcards stay usable without browser speech or recall ratings',
   });
   await page.goto('/');
   await addLanguage(page);
-  await mainNav(page, 'Study');
+  await openStudyGroup(page, 'French');
   await page.getByRole('button', { name: /^Flashcards/ }).click();
   await expect(page.getByRole('button', { name: 'Pronounce term' })).toBeDisabled();
   await page.getByRole('heading', { name: 'Bonjour' }).click();
@@ -164,7 +162,7 @@ test('places the reading above the divider and labels imported flashcard details
   await page.getByRole('button', { name: 'Import 1 new items' }).click();
   await expect(page.getByText('Imported 1 new items. Existing progress preserved.')).toBeVisible();
   await closeLibraryManagement(page);
-  await page.getByRole('button', { name: 'Flashcards for Greetings' }).click();
+  await openLibraryStudy(page, 'Greetings', 'Flashcards');
   await page.getByRole('button', { name: 'All flashcards', exact: true }).click();
   await page.getByRole('button', { name: 'Open Ensemble' }).click();
   const top = page.locator('.flashcard-current .flashcard-top');
@@ -196,7 +194,7 @@ test('saves vocabulary guesses and option order, then prioritises the missed ter
   await fillFrenchSet(page);
   await page.setViewportSize({ width: 320, height: 844 });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-  await page.getByRole('button', { name: 'Practice Greetings' }).click();
+  await openLibraryStudy(page, 'Greetings', 'Practice');
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   await expect(nav).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'StudyCompass home' })).toHaveCount(0);
@@ -231,7 +229,7 @@ test('saves vocabulary guesses and option order, then prioritises the missed ter
   await expect(page.getByText('4 eventually correct · 1 incorrect choice')).toBeVisible();
   await expect(nav).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await page.getByRole('button', { name: 'Practice Greetings' }).click();
+  await studyMode(page, 'Practice').click();
   await expect(heading).toHaveText(term);
   await expect(page.getByText('1 of 1', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Save & leave' }).click();
@@ -272,8 +270,8 @@ test('restores vocabulary hints offline and keeps the advance button clear of th
     });
     await page.getByRole('button', { name: 'Merge backup', exact: true }).click();
     await expect(page.getByText('Backup merged. Your existing local progress was preserved.')).toBeVisible();
-    await mainNav(page, 'Study');
-      await page.getByRole('button', { name: 'Vocabulary practice', exact: true }).click();
+    await openStudyGroup(page, 'French');
+    await studyMode(page, 'Practice').click();
     const heading = page.locator('.question-text');
     const hint = page.getByRole('button', { name: 'Get a hint' });
     const speaker = page.getByRole('button', { name: 'Pronounce term' });
@@ -372,7 +370,7 @@ test('navigates the card stack by swipe, edge tap and keyboard without revealing
   await page.goto('/');
   await fillFrenchSet(page);
   await page.setViewportSize({ width: 320, height: 700 });
-  await page.getByRole('button', { name: 'Flashcards for Greetings' }).click();
+  await openLibraryStudy(page, 'Greetings', 'Flashcards');
   const heading = page.locator('.question-text');
   const first = await heading.innerText();
   const card = page.getByRole('button', { name: 'Show translation' });
@@ -502,7 +500,7 @@ test('preserves overview filters and the saved review position without scoring',
   await page.goto('/');
   await fillFrenchSet(page);
   await page.setViewportSize({ width: 320, height: 700 });
-  await page.getByRole('button', { name: 'Flashcards for Greetings' }).click();
+  await openLibraryStudy(page, 'Greetings', 'Flashcards');
   const heading = page.locator('.question-text');
   const first = await heading.innerText();
   const peek = first === 'Merci' ? { term: 'Oui', definition: 'Yes' } : { term: 'Merci', definition: 'Thank you' };
@@ -559,7 +557,7 @@ test('fills the study screen and scrolls long content within the flashcard', asy
   await expect(page.getByText('Imported 1 new items. Existing progress preserved.')).toBeVisible();
   await closeLibraryManagement(page);
   await page.setViewportSize({ width: 393, height: 852 });
-  await page.getByRole('button', { name: 'Flashcards for Greetings' }).click();
+  await openLibraryStudy(page, 'Greetings', 'Flashcards');
   const paper = page.locator('.flashcard-current');
   const progress = page.getByRole('progressbar', { name: 'Session progress' });
   const back = page.getByRole('button', { name: 'Back', exact: true });
@@ -670,7 +668,8 @@ test('uploads an HSK workbook before creating a learning set and preserves its l
   await page.getByRole('combobox', { name: 'Worksheet', exact: true }).selectOption({ label: 'Vocabulary' });
   await expect(page.getByText('1 rows · 0 new · 1 duplicates skipped')).toBeVisible();
   await closeLibraryManagement(page);
-  await mainNav(page, 'Study');
+  await openStudyGroup(page, 'HSK6');
+  await page.getByText('Study options', { exact: true }).click();
   await page.getByLabel('Translation direction').selectOption('reference-first');
   await page.getByRole('button', { name: /^Flashcards/ }).click();
   await expect(page.locator('.question-text')).toHaveText('To study');

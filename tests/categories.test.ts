@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createBackup, parseBackup } from '../src/domain/backup';
 import { canonicalLocale, categoryForDeck, categoryOf } from '../src/domain/categories';
 import { cardSides, evaluateExercise, exerciseFor } from '../src/domain/exercises';
+import { legacySetContext } from '../src/domain/learning-sets';
 import { defaultFilter, type Attempt, type Card } from '../src/domain/model';
 import { nextQuestion, selectExerciseItems, selectItems, startSession, statistics } from '../src/domain/study';
 import { normaliseRecord } from '../src/domain/sync';
@@ -75,7 +76,8 @@ describe('category boundaries and migration', () => {
     const name = `unified-${crypto.randomUUID()}`;
     const current = new DexieStorage(new StudyDatabase(name));
     const data = bilingualLibrary();
-    data.sessions.push({ ...typedSession(), answered: true, revision: 1 });
+    const saved = typedSession();
+    data.sessions.push({ ...saved, filter: { ...saved.filter, lectureId: topic.id }, answered: true, revision: 1 });
     data.attempts.push(typedAttempt);
     data.bookmarks.push({ id: vocabulary.id, at: now });
     await current.restore(data);
@@ -85,13 +87,28 @@ describe('category boundaries and migration', () => {
       const loaded = await upgraded.load();
       expect(categoryForDeck(loaded, 'd1')).toBe('subjects');
       expect(categoryForDeck(loaded, deck.id)).toBe('languages');
+      expect(legacySetContext(loaded, loaded.decks.find(set => set.id === deck.id)!)).toBe(topic.name);
+      expect(loaded.decks).toEqual(data.decks);
+      expect(loaded.lectures).toEqual(data.lectures);
       expect(selectExerciseItems(loaded, defaultFilter, undefined, 'cards').map(item => item.id)).toEqual([card.id, vocabulary.id]);
       expect(selectExerciseItems(loaded, defaultFilter, undefined, 'typed-translation')).toEqual([vocabulary]);
       expect(loaded.sessions).toEqual(data.sessions);
       expect(loaded.attempts).toEqual(data.attempts);
       expect(loaded.bookmarks).toEqual(data.bookmarks);
+      expect(parseBackup(createBackup(loaded, now))).toEqual(loaded);
       expect(await upgraded.db.syncOutbox.count()).toBe(0);
     } finally { await upgraded.db.delete(); }
+  });
+
+  it('applies a set’s bookmark and missed filters to language flashcards', () => {
+    const library = bilingualLibrary();
+    const anotherCard = { ...vocabulary, id: 'later', term: 'Au revoir', definition: 'Goodbye' };
+    library.items.push(anotherCard);
+    library.bookmarks.push({ id: vocabulary.id, at: now }, { id: card.id, at: now });
+    library.attempts.push({ ...typedAttempt, itemId: anotherCard.id, score: 0, perfect: false, typedAnswer: 'Wrong' });
+    const selected = { ...defaultFilter, deckId: deck.id };
+    expect(selectExerciseItems(library, { ...selected, target: 'bookmarked' }, 'languages', 'flashcard-review')).toEqual([vocabulary]);
+    expect(selectExerciseItems(library, { ...selected, target: 'incorrect' }, 'languages', 'flashcard-review')).toEqual([anotherCard]);
   });
 
   it('validates locale and hierarchy, and keeps IDs and outbox metadata when reorganising', async () => {
