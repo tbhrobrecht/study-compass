@@ -9,6 +9,7 @@ const mainNav = (page: Page, name: string) => page.getByRole('navigation', { nam
 const category = (page: Page, name: string) => page.getByRole('navigation', { name: 'Learning category' }).getByRole('button', { name, exact: true }).click();
 
 const flashcardSurface = (page: Page) => page.locator('.flashcard-surface');
+const flashcardLowerArea = (page: Page) => page.locator('.flashcard-current .flashcard-lower');
 
 async function addLanguage(page: Page) {
   await mainNav(page, 'Library');
@@ -102,13 +103,27 @@ test('pronounces the original term once per tap or long press and stops when lea
   expect(await events()).toHaveLength(5);
   await expect(page.getByRole('button', { name: 'Show translation' })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByText('Bonjour', { exact: true })).toHaveCount(0);
-  await flashcardSurface(page).click();
-  await expect(page.getByRole('heading', { name: 'Hello' })).toBeVisible();
-  await expect(page.locator('.flashcard-translation')).toHaveText('Bonjour');
+  const prompt = page.getByRole('heading', { name: 'Hello' });
+  if (test.info().project.name.startsWith('mobile')) await prompt.tap();
+  else await prompt.click();
+  const throughPrompt = ['en:Hello:1', 'stop', 'fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:0.65', 'stop', 'fr-FR:Bonjour:1'];
+  await expect.poll(events).toEqual(throughPrompt);
+  await expect(page.getByRole('button', { name: 'Show translation' })).toBeVisible();
+  if (test.info().project.name.startsWith('mobile')) await flashcardLowerArea(page).tap();
+  else await flashcardLowerArea(page).click();
+  const translation = page.locator('.flashcard-translation');
+  await expect(translation).toHaveText('Bonjour');
+  expect(await events()).toEqual(throughPrompt);
+  if (test.info().project.name.startsWith('mobile')) await translation.tap();
+  else await translation.click();
+  const throughTranslation = [...throughPrompt, 'stop', 'fr-FR:Bonjour:1'];
+  await expect.poll(events).toEqual(throughTranslation);
+  await expect(translation).toBeVisible();
   await speaker.press('Shift+Enter');
-  await expect.poll(events).toEqual(['en:Hello:1', 'stop', 'fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:0.65', 'stop', 'fr-FR:Bonjour:0.65']);
+  const throughSlowPlayback = [...throughTranslation, 'stop', 'fr-FR:Bonjour:0.65'];
+  await expect.poll(events).toEqual(throughSlowPlayback);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect.poll(events).toEqual(['en:Hello:1', 'stop', 'fr-FR:Bonjour:1', 'stop', 'fr-FR:Bonjour:0.65', 'stop', 'fr-FR:Bonjour:0.65', 'stop']);
+  await expect.poll(events).toEqual([...throughSlowPlayback, 'stop']);
 });
 
 test('language flashcards stay usable without browser speech or recall ratings', async ({ page }) => {
@@ -120,12 +135,39 @@ test('language flashcards stay usable without browser speech or recall ratings',
   await mainNav(page, 'Study');
   await page.getByRole('button', { name: /^Flashcards/ }).click();
   await expect(page.getByRole('button', { name: 'Pronounce term' })).toBeDisabled();
-  await flashcardSurface(page).click();
+  await page.getByRole('heading', { name: 'Bonjour' }).click();
+  await expect(page.getByRole('button', { name: 'Show translation' })).toBeVisible();
+  await flashcardLowerArea(page).click();
   await expect(page.locator('.question-text')).toHaveText('Bonjour');
   await expect(page.locator('.flashcard-translation')).toHaveText('Hello');
   await expect(page.getByRole('button', { name: 'Good', exact: true })).toHaveCount(0);
-  await flashcardSurface(page).click();
+  await flashcardLowerArea(page).click();
+  await expect(page.getByRole('button', { name: 'Show translation' })).toBeVisible();
   await expect(page.locator('.question-text')).toHaveText('Bonjour');
+});
+
+test('places the reading above the divider and labels imported flashcard details below it', async ({ page }) => {
+  await page.goto('/');
+  await addLanguage(page);
+  await page.getByLabel('Choose Excel or CSV file').setInputFiles({ name: 'reading.csv', mimeType: 'text/csv', buffer: Buffer.from(
+    'Term,Definition,Pronunciation,Level,Example Translation,Usage notes\n'
+    + 'Ensemble,Together,ɑ̃.sɑ̃bl,Intermediate,"They finish together.\nLiteral breakdown: en + semble",Common expression',
+  ) });
+  await page.getByRole('button', { name: 'Import 1 new items' }).click();
+  await expect(page.getByText('Imported 1 new items. Existing progress preserved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Flashcards for Greetings' }).click();
+  await page.getByRole('button', { name: 'All flashcards', exact: true }).click();
+  await page.getByRole('button', { name: 'Open Ensemble' }).click();
+  const top = page.locator('.flashcard-current .flashcard-top');
+  await expect(top.locator('.flashcard-reading')).toHaveText('ɑ̃.sɑ̃bl');
+  await expect(top.locator('.flashcard-translation')).toHaveCount(0);
+  await flashcardLowerArea(page).click();
+  await expect(top.locator('.flashcard-translation')).toHaveText('Together');
+  const details = flashcardLowerArea(page).locator('dl');
+  await expect(details.locator('dt')).toHaveText(['Level', 'Example translation', 'Literal breakdown', 'Usage notes']);
+  await expect(details.locator('dd')).toHaveText(['Intermediate', 'They finish together.', 'en + semble', 'Common expression']);
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.screenshot({ path: test.info().outputPath('vocabulary-reading-and-details.png') });
 });
 
 async function fillFrenchSet(page: Page) {
@@ -453,7 +495,7 @@ test('preserves overview filters and the saved review position without scoring',
   const first = await heading.innerText();
   const peek = first === 'Merci' ? { term: 'Oui', definition: 'Yes' } : { term: 'Merci', definition: 'Thank you' };
   const reveal = page.getByRole('button', { name: 'Show translation' });
-  await flashcardSurface(page).click();
+  await flashcardLowerArea(page).click();
   await expect(page.getByRole('button', { name: 'Hide translation' })).toBeVisible();
   await page.getByRole('button', { name: 'All flashcards', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'All flashcards' })).toBeVisible();
@@ -497,7 +539,7 @@ test('fills the study screen and scrolls long content within the flashcard', asy
   const longTerm = 'Une expression très longue '.repeat(20).trim();
   const longDefinition = 'A lengthy explanation with enough text to require scrolling. '.repeat(55).trim();
   await page.getByLabel('Choose Excel or CSV file').setInputFiles({ name: 'long-card.csv', mimeType: 'text/csv',
-    buffer: Buffer.from(`term,definition,Example Sentence\n${longTerm},${longDefinition},Last example sentence\n`) });
+    buffer: Buffer.from(`term,definition,Level,Example Sentence\n${longTerm},${longDefinition},${longDefinition},Last example sentence\n`) });
   await page.getByRole('button', { name: 'Import 1 new items' }).click();
   await expect(page.getByText('Imported 1 new items. Existing progress preserved.')).toBeVisible();
   await page.setViewportSize({ width: 393, height: 852 });
@@ -523,6 +565,7 @@ test('fills the study screen and scrolls long content within the flashcard', asy
   await page.getByRole('button', { name: /^Open Une expression/ }).click();
   expect(await page.getByText('Tap to reveal', { exact: true }).count()).toBe(0);
   const term = paper.getByRole('heading', { level: 1 });
+  const top = paper.locator('.flashcard-top');
   const answer = paper.locator('.flashcard-answer');
   const measure = async () => ({ card: await paper.boundingBox(), term: await term.boundingBox() });
   for (const viewport of [{ width: 320, height: 568 }, { width: 844, height: 390 }, { width: 768, height: 1024 },
@@ -532,7 +575,7 @@ test('fills the study screen and scrolls long content within the flashcard', asy
     await page.getByRole('button', { name: 'Show translation' }).press('Enter');
     await expect(answer).toBeVisible();
     expect(await measure()).toEqual(front);
-    expect(await term.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    expect(await top.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
     expect(await answer.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
     if (viewport.width === 320 && browserName !== 'webkit') {
       await answer.hover();
@@ -609,9 +652,10 @@ test('uploads an HSK workbook before creating a learning set and preserves its l
   await page.getByRole('button', { name: /^Flashcards/ }).click();
   await expect(page.locator('.question-text')).toHaveText('To study');
   await expect(page.locator('.vocabulary-details')).toHaveCount(0);
-  await flashcardSurface(page).click();
+  await expect(page.locator('.flashcard-reading')).toHaveCount(0);
+  await flashcardLowerArea(page).click();
   await expect(page.getByText('学习', { exact: true })).toBeVisible();
-  await expect(page.getByText('xué xí', { exact: true })).toBeVisible();
+  await expect(page.locator('.flashcard-reading')).toHaveText('xué xí');
   await page.setViewportSize({ width: 320, height: 844 });
   expect(await page.locator('.shell').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('hsk-card-mobile.png'), fullPage: true });

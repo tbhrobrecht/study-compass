@@ -493,7 +493,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
   -webkit-user-select: none;
   user-select: none;
 }
-.flashcard-stage, .flashcard-turn, .flashcard-edge, .flashcard-tool, .flashcard-content > * {
+.flashcard-stage, .flashcard-turn, .flashcard-edge, .flashcard-tool, .flashcard-top, .flashcard-answer {
   touch-action: pan-y;
   touch-action: pan-y pinch-zoom;
 }
@@ -556,15 +556,13 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
 }
 .flashcard-content {
   display: grid;
-  grid-template-rows: fit-content(34%) minmax(0, 1fr);
+  grid-template-rows: fit-content(55%) minmax(0, 1fr);
   padding-block-start: clamp(8px, 3svh, 26px);
   min-width: 0;
   text-align: center;
 }
 .flashcard-term {
   margin: 0;
-  min-block-size: 0;
-  overflow: auto;
   color: var(--ink);
   font-size: clamp(1.75rem, 1.35rem + 2.2vw, 3.15rem);
   font-weight: 700;
@@ -572,16 +570,25 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
   line-height: 1.18;
   text-align: center;
 }
-.flashcard-answer {
-  min-height: 0;
+.flashcard-top, .flashcard-answer {
+  min-block-size: 0;
   overflow: auto;
+  overscroll-behavior-y: contain;
   padding-inline: 3px;
   scrollbar-gutter: stable both-edges;
 }
-.flashcard-term, .flashcard-answer, .flashcard-overview { overscroll-behavior-y: contain; }
-.flashcard-content > *:focus-visible { outline-offset: -2px; }
+.flashcard-top { padding-block-end: 14px; }
+.flashcard-lower {
+  position: relative;
+  min-block-size: 0;
+  border-block-start: 1px solid var(--line);
+}
+.flashcard-answer { block-size: 100%; }
+.flashcard-overview { overscroll-behavior-y: contain; }
+.flashcard-top:focus-visible, .flashcard-answer:focus-visible { outline-offset: -2px; }
+.flashcard-reading { margin: 6px 0 0; color: var(--muted); font-size: clamp(.95rem, .875rem + .55vw, 1.25rem); }
 .flashcard-translation { margin: 12px 0 0; color: var(--primary); font-size: clamp(1.15rem, 1rem + .9vw, 1.7rem); font-weight: 600; }
-.flashcard-answer .vocabulary-details { text-align: start; border-top: 1px solid var(--line); padding-top: 14px; margin-bottom: 0; }
+.flashcard-answer .vocabulary-details { text-align: start; margin-block: 14px 0; }
 .flashcard-edge {
   position: relative;
   grid-row: 1;
