@@ -10,7 +10,21 @@ import { parseCsv } from '../src/domain/csv';
 test.skip(process.env.STUDYCOMPASS_SUPABASE_TEST !== '1', 'Opt-in isolated local Supabase browser tests');
 const nav=async(page:Page,name:string)=>page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name,exact:true}).click();
 const account=(page:Page)=>page.getByRole('region',{name:'Account settings'});
-async function login(page:Page,email:string,password:string){await nav(page,'Settings');await account(page).getByLabel('Email',{exact:true}).fill(email);await account(page).getByLabel('Password',{exact:true}).fill(password);await account(page).getByRole('button',{name:'Sign in',exact:true}).click();await expect(page.getByLabel('Account sync status')).toContainText(email);}
+const syncStatus = (page: Page) => page.getByLabel('Account sync status');
+async function signedIn(page: Page, email: string) {
+  await expect(async () => {
+    await nav(page, 'Settings');
+    await expect(account(page).getByText(email, { exact: true })).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 20_000 });
+}
+
+async function login(page: Page, email: string, password: string) {
+  await nav(page, 'Settings');
+  await account(page).getByLabel('Email', { exact: true }).fill(email);
+  await account(page).getByLabel('Password', { exact: true }).fill(password);
+  await account(page).getByRole('button', { name: 'Sign in', exact: true }).click();
+  await signedIn(page, email);
+}
 
 async function localBackend(page:Page){
   const status=JSON.parse(process.env.STUDYCOMPASS_TEST_STATUS ?? (process.platform==='win32'?execFileSync('cmd.exe',['/d','/s','/c','npx.cmd --yes supabase@3.4.0 status --output json'],{encoding:'utf8',stdio:['ignore','pipe','pipe']}):execFileSync('npx',['--yes','supabase@3.4.0','status','--output','json'],{encoding:'utf8',stdio:['ignore','pipe','pipe']})));
@@ -34,7 +48,7 @@ test('registration, explicit guest merge, two devices, offline replay, persisten
   try{
     await page.goto('/');await page.getByRole('button',{name:'Try the example deck'}).click();await nav(page,'Settings');
     await account(page).getByRole('button',{name:'Register instead'}).click();await account(page).getByLabel('Email',{exact:true}).fill(email);await account(page).getByLabel('Password',{exact:true}).fill(password);await account(page).getByRole('button',{name:'Create account',exact:true}).click();
-    await expect(page.getByLabel('Account sync status')).toContainText(email);
+    await signedIn(page, email);
     console.log('Browser registered; downloading account.');
     const signed=await publicClient.auth.signInWithPassword({email,password});ids.push(signed.data.user!.id);
     await nav(page,'Settings');await expect.poll(async()=>account(page).getByRole('alert').allTextContents()).toEqual([]);
@@ -50,19 +64,44 @@ test('registration, explicit guest merge, two devices, offline replay, persisten
     await page.getByRole('dialog',{name:'Review library merge'}).getByRole('button',{name:'Confirm merge'}).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);await expect(page.getByLabel('Account sync status')).toContainText('Up to date · 0 pending',{timeout:30000});
     await nav(page,'Study');await expect(page.getByRole('button',{name:'Start Quick Practice'})).toBeEnabled();
-    const phone=await second.newPage();await phone.goto('/');await login(phone,email,password);await expect(phone.getByRole('button',{name:'Start Quick Practice'})).toBeEnabled();
-    await page.reload();await expect(page.getByLabel('Account sync status')).toContainText(email);await expect(page.getByRole('button',{name:'Start Quick Practice'})).toBeEnabled();
-    await context.setOffline(true);await page.getByRole('button',{name:'Start Quick Practice'}).click();await page.locator('.answer').first().click();await page.getByRole('button',{name:'Check answer'}).click();await expect(page.locator('.feedback')).toBeVisible();await expect(page.getByLabel('Account sync status')).toContainText('Offline');
-    await context.setOffline(false);await expect(page.getByLabel('Account sync status')).toContainText('Up to date · 0 pending',{timeout:30000});
-    await phone.getByRole('button',{name:'Sync now',exact:true}).click();await nav(phone,'Progress');await expect(phone.getByText('Total reviews',{exact:true}).locator('..')).toContainText('1');
+    const phone=await second.newPage();await phone.goto('/');await login(phone,email,password);await nav(phone,'Study');await expect(phone.getByRole('button',{name:'Start Quick Practice'})).toBeEnabled();
+    await page.reload();await signedIn(page, email);await nav(page,'Study');await expect(page.getByRole('button',{name:'Start Quick Practice'})).toBeEnabled();
+    await context.setOffline(true);
+    await page.getByRole('button', { name: 'Start Quick Practice' }).click();
+    const question = await page.locator('.question-text').innerText();
+    const selected = page.getByRole('group', { name: 'Answer options' }).getByRole('button').first();
+    await selected.click();
+    const answer = await selected.locator('.grow').innerText();
+    await page.getByRole('button', { name: 'Check answer' }).click();
+    await expect(page.locator('.feedback')).toBeVisible();
+    await page.getByRole('button', { name: 'Save & leave' }).click();
+    await expect(page.getByText(email, { exact: true })).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Sync now' })).toBeHidden();
+    await nav(page, 'Settings');
+    await expect(syncStatus(page)).toContainText('Offline');
+    await context.setOffline(false);
+    await expect(syncStatus(page)).toContainText('Up to date · 0 pending', { timeout: 30_000 });
+
+    // A foreground event downloads the other device's offline session without manual retry.
+    await nav(phone, 'Progress');
+    await phone.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(phone.getByText('Total reviews', { exact: true }).locator('..')).toContainText('1');
+    const saved = phone.getByRole('region', { name: 'Saved sessions & results' });
+    await expect(saved.getByText('Management foundations / A first look')).toBeVisible();
+    await saved.getByRole('button', { name: 'Resume', exact: true }).click();
+    await expect(phone.locator('.question-text')).toHaveText(question);
+    await expect(phone.locator('.feedback')).toBeVisible();
+    const resumedAnswer = phone.getByRole('group', { name: 'Answer options' }).getByRole('button').first();
+    await expect(resumedAnswer.locator('.grow')).toHaveText(answer);
+    await expect(resumedAnswer).toHaveAttribute('aria-pressed', 'true');
     await nav(phone,'Settings');await account(phone).getByRole('button',{name:'Sign out on this device'}).click();await expect(phone.getByRole('button',{name:'Try the example deck'})).toBeVisible();await expect(phone.getByLabel('Account sync status')).toHaveCount(0);
-    const created=await admin.auth.admin.createUser({email:other,password,email_confirm:true});ids.push(created.data.user!.id);await login(phone,other,password);await expect(phone.getByRole('button',{name:'Try the example deck'})).toBeVisible();
+    const created=await admin.auth.admin.createUser({email:other,password,email_confirm:true});ids.push(created.data.user!.id);await login(phone,other,password);await nav(phone,'Study');await expect(phone.getByRole('button',{name:'Try the example deck'})).toBeVisible();
     await nav(page,'Settings');await page.screenshot({path:testInfo.outputPath('account-settings.png'),fullPage:true});
     const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Download full backup'}).click();const backup=await downloadPromise;
     const restoreInput = page.getByLabel('Choose backup to restore');
     await expect(restoreInput).toBeEnabled();
     await restoreInput.setInputFiles((await backup.path())!);await page.getByRole('dialog',{name:'Review library merge'}).getByRole('button',{name:'Confirm merge'}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
-    const sibling=await context.newPage();await sibling.goto('/');await expect(sibling.getByLabel('Account sync status')).toContainText(email);
+    const sibling=await context.newPage();await sibling.goto('/');await signedIn(sibling, email);
     await account(page).getByRole('button',{name:'Sign out on this device'}).click();await expect(sibling.getByRole('button',{name:'Try the example deck'})).toBeVisible();
     await nav(page,'Settings');await account(page).getByLabel('Email',{exact:true}).fill(email);await account(page).getByRole('button',{name:'Reset password',exact:true}).click();
     await expect(account(page).getByText(/a password reset email has been sent/)).toBeVisible();
@@ -115,6 +154,9 @@ test('keeps sending vocabulary progress while the sync controls are hidden', asy
     }, { timeout: 30_000 }).toMatchObject([{ perfect: false, vocabulary: { firstAttempt: true } }]);
     await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeHidden();
     await page.getByRole('button', { name: 'Save & leave' }).click();
+    await expect(page.getByRole('button', { name: 'Sync now' })).toBeHidden();
+    await nav(page, 'Settings');
+    await account(page).locator('summary').filter({ hasText: 'Cloud synchronisation' }).click();
     await expect(page.getByRole('button', { name: 'Sync now' })).toBeVisible();
   } finally {
     expect((await admin.auth.admin.deleteUser(id)).error).toBeNull();
@@ -151,10 +193,11 @@ test.describe('full-size account restore',()=>{
       // Native IndexedDB persistence is slower in Windows WebKit. Require
       // actual completion and material counts, not the initial idle snapshot.
       await expect(page.getByLabel('Account sync status')).toContainText('Up to date · 0 pending',{timeout:90000});
-      await nav(page,'Library');await expect(page.getByText('336 items',{exact:true}).first()).toBeVisible();
+      await nav(page,'Library');await expect(page.getByText(/^336 questions/).first()).toBeVisible();
       const phone=await second.newPage();await phone.goto('/');await login(phone,email,password);await nav(phone,'Library');
-      await expect(phone.getByText('336 items',{exact:true}).first()).toBeVisible({timeout:90000});
-      await expect(phone.getByLabel('Account sync status')).toContainText('Up to date · 0 pending',{timeout:30000});
+      await expect(phone.getByText(/^336 questions/).first()).toBeVisible({timeout:90000});
+      await nav(phone, 'Settings');
+      await expect(syncStatus(phone)).toContainText('Up to date · 0 pending', { timeout: 30_000 });
     }finally{try{await second.close();}finally{expect((await admin.auth.admin.deleteUser(id)).error).toBeNull();}}
   });
 });

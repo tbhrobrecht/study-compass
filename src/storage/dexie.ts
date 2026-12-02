@@ -42,11 +42,11 @@ export class StudyDatabase extends Dexie {
 }
 
 export class DexieStorage implements StudyStorage {
-  private listeners = new Set<() => void>();
+  private listeners = new Set<(source: 'local' | 'sync') => void>();
   private active = true;
   constructor(readonly db = new StudyDatabase(), readonly tracked = false) {}
-  subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
-  notify() { for (const listener of this.listeners) listener(); }
+  subscribe = (listener: (source: 'local' | 'sync') => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
+  notify(source: 'local' | 'sync' = 'local') { for (const listener of this.listeners) listener(source); }
   revoke() { this.active = false; this.listeners.clear(); this.db.close(); }
   assertActive() { if (!this.active) throw new Error('This account is no longer active. Reopen the study screen.'); }
   private async write<T>(action: () => Promise<T>): Promise<T> {

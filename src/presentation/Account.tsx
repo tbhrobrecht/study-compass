@@ -3,16 +3,16 @@ import type { AuthPort } from '../ports/auth';
 import type { Library } from '../domain/model';
 import type { MergeChoices } from '../domain/merge';
 import type { StudyRuntime } from '../platform/runtime';
-import type { SyncCoordinator } from '../sync/coordinator';
+import { syncPhaseLabel, type SyncCoordinator } from '../sync/coordinator';
 import type { SyncLocal } from '../sync/local';
 
 const noSubscription = () => () => {};
 const noSync = () => null;
 
-export function SyncStatus({ sync, email }: { sync: SyncCoordinator; email: string }) {
+export function SyncAttention({ sync, openSettings }: { sync: SyncCoordinator; openSettings: () => void }) {
   const state = useSyncExternalStore(sync.subscribe, sync.getSnapshot);
-  const names = { idle: 'Up to date', syncing: 'Syncing', offline: 'Offline — saved on this device', retrying: 'Waiting to retry', conflict: 'Review conflicts in Settings', 'auth-required': 'Sign in again in Settings', error: 'Sync needs attention' };
-  return <aside className="sync-status" aria-label="Account sync status"><span>{email} · {names[state.phase]} · {state.pending} pending</span><button onClick={() => void sync.sync(true)}>Sync now</button></aside>;
+  if (!state.needsAttention || state.phase === 'offline') return null;
+  return <aside className="sync-attention"><span role="status">Sync needs attention</span><button className="text-button" onClick={openSettings}>Review in Settings</button></aside>;
 }
 
 export function AccountPanel({ auth, runtime, sync, onGuest }: { auth: AuthPort; runtime: StudyRuntime; sync: SyncCoordinator | null; onGuest: (source: { name: string; data: Library }) => void }) {
@@ -43,10 +43,10 @@ export function AccountPanel({ auth, runtime, sync, onGuest }: { auth: AuthPort;
         <label>Password<input type="password" required minLength={mode === 'signup' ? 12 : 1} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={e => setPassword(e.target.value)} /></label>
         <button className="primary" disabled={busy || !state.ready}>{mode === 'login' ? 'Sign in' : 'Create account'}</button>
       </form><div className="button-row"><button disabled={busy} onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}>{mode === 'login' ? 'Register instead' : 'Sign in instead'}</button><button disabled={busy || !email} onClick={() => void run(async () => { await auth.requestReset(email); setMessage('If an account exists, a password reset email has been sent. Open the link in this browser.'); })}>Reset password</button><button disabled={busy || !email} onClick={() => void run(async () => { await auth.resendVerification(email); setMessage('Verification email requested. Check your inbox.'); })}>Resend verification</button></div></> : <>
-      <p><strong>{state.user.email}</strong> · {state.user.verified ? 'Email verified' : 'Email verification pending'}</p>
+      <p className="account-identity"><strong>{state.user.email}</strong><span className="meta">{state.user.verified ? 'Email verified' : 'Email verification pending'}</span></p>
       {sync && <SyncDetails sync={sync} />}
       {guest && <div className="notice"><h3>Existing local library found</h3><p>{guest.data.items.length} items · {guest.data.attempts.length} attempts. Review a merge after your account has finished its first sync. The original copy is preserved privately with this account after merging.</p><button disabled={busy || !syncState?.lastSuccess} onClick={() => onGuest(guest)}>Review local library merge</button><p className="meta">You can keep the guest library separate by leaving it here.</p></div>}
-      <form className="account-form" onSubmit={e => { e.preventDefault(); void run(async () => { await auth.updatePassword(password); setMessage('Password updated.'); }); }}><h3>{state.recovery ? 'Choose your new password' : 'Change password'}</h3><label>New password<input required type="password" minLength={12} autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} /></label><button disabled={busy}>Update password</button></form>
+      {state.recovery ? <form className="account-form" onSubmit={e => { e.preventDefault(); void run(async () => { await auth.updatePassword(password); setMessage('Password updated.'); }); }}>{state.recovery && <h3>Choose your new password</h3>}<label>New password<input required type="password" minLength={12} autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} /></label><button disabled={busy}>Update password</button></form> : <details className="settings-disclosure"><summary>Change password</summary><form className="account-form" onSubmit={e => { e.preventDefault(); void run(async () => { await auth.updatePassword(password); setMessage('Password updated.'); }); }}>{state.recovery && <h3>Choose your new password</h3>}<label>New password<input required type="password" minLength={12} autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} /></label><button disabled={busy}>Update password</button></form></details>}
       <button disabled={busy} onClick={() => void run(() => auth.signOut())}>Sign out on this device</button>
       <details className="account-deletion"><summary>Delete account</summary><p>This permanently deletes your cloud library and history, and removes this account’s cache on this browser. Download a full backup first. Other devices may retain private offline copies until signed out.</p><label>Current password<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label><label>Type DELETE to confirm<input value={deletion} onChange={e => setDeletion(e.target.value)} /></label><button disabled={busy || deletion !== 'DELETE' || !password} onClick={() => void run(() => runtime.deleteAccount(password))}className="danger-button">Permanently delete account</button></details>
     </>}
@@ -56,10 +56,31 @@ export function AccountPanel({ auth, runtime, sync, onGuest }: { auth: AuthPort;
 function SyncDetails({ sync }: { sync: SyncCoordinator }) {
   const state = useSyncExternalStore(sync.subscribe, sync.getSnapshot);
   const [error, setError] = useState('');
-  return <div className="page-stack"><p>{state.pending} pending changes · Last successful sync: {state.lastSuccess ? new Date(state.lastSuccess).toLocaleString() : 'Not yet'}</p>
-    {(state.error || error) && <p role="alert">{error || state.error}</p>}
-    {state.conflicts.map(conflict => <div className="notice" key={conflict.key}><h3>Conflicting {conflict.entity}: {conflict.id}</h3><p>{conflict.reason}</p><details><summary>Compare versions</summary><p>This device</p><pre className="conflict-data">{JSON.stringify(conflict.local, null, 2)}</pre><p>Cloud</p><pre className="conflict-data">{JSON.stringify(conflict.remote.data, null, 2)}</pre></details><div className="button-row">{(['items', 'attempts', 'sessions'].includes(conflict.entity) ? ['copy', 'cloud'] as const : ['local', 'cloud'] as const).map(choice => <button key={choice} onClick={() => { void sync.local.resolve(conflict.key, choice, conflict.remote.version).then(() => { setError(''); sync.request(0, true); }).catch(e => setError(e.message)); }}>{choice === 'copy' ? 'Keep both versions' : choice === 'local' ? 'Keep this device’s version' : 'Use cloud version'}</button>)}</div></div>)}
-  </div>;
+  return <details className="settings-disclosure sync-details" open={state.needsAttention || undefined}>
+    <summary>Cloud synchronisation <span className="meta" aria-label="Account sync status">{syncPhaseLabel[state.phase]} · {state.pending} pending</span></summary>
+    <div className="page-stack">
+      <p className="meta">Last successful sync: {state.lastSuccess ? new Date(state.lastSuccess).toLocaleString() : 'Not yet'}</p>
+      {state.phase === 'retrying' && state.retryAt > 0 && <p className="meta">Scheduled retry: {new Date(state.retryAt).toLocaleTimeString()}</p>}
+      <button className="align-start" disabled={state.phase === 'syncing' || state.phase === 'offline'} onClick={() => void sync.sync(true)}>Sync now</button>
+      {(state.error || error) && <p role="alert">{error || state.error}</p>}
+      {state.conflicts.map(conflict => <div className="notice" key={conflict.key}>
+        <h3>Conflicting {conflict.entity}: {conflict.id}</h3>
+        <p>{conflict.reason}</p>
+        <details>
+          <summary>Compare versions</summary>
+          <p>This device</p><pre className="conflict-data">{JSON.stringify(conflict.local, null, 2)}</pre>
+          <p>Cloud</p><pre className="conflict-data">{JSON.stringify(conflict.remote.data, null, 2)}</pre>
+        </details>
+        <div className="button-row">
+          {(['items', 'attempts', 'sessions'].includes(conflict.entity) ? ['copy', 'cloud'] as const : ['local', 'cloud'] as const)
+            .map(choice => <button key={choice} onClick={() => {
+              void sync.local.resolve(conflict.key, choice, conflict.remote.version)
+                .then(() => { setError(''); sync.request(0, true); }).catch(e => setError(e.message));
+            }}>{choice === 'copy' ? 'Keep both versions' : choice === 'local' ? 'Keep this device’s version' : 'Use cloud version'}</button>)}
+        </div>
+      </div>)}
+    </div>
+  </details>;
 }
 
 export function MergeReview({ local, source, guestName, runtime, onClose }: { local: SyncLocal; source: Library; guestName?: string; runtime: StudyRuntime; onClose: () => void }) {

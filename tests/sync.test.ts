@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import Dexie from 'dexie';
 import { DexieStorage, StudyDatabase } from '../src/storage/dexie';
 import { SyncLocal } from '../src/sync/local';
@@ -249,6 +249,61 @@ describe('durable account synchronisation', () => {
     await expect(a.local.merge(incoming,{},preview.expected)).rejects.toThrow('changed');
     const again=await a.local.preview(incoming); await a.local.merge(incoming,{},again.expected); expect((await a.storage.load()).sessions).toHaveLength(1);
   });
+  it('syncs local writes automatically and replays the outbox on reconnection', async () => {
+    const account = device();
+    account.sync.start(true);
+    await vi.waitFor(() => expect(account.sync.getSnapshot().lastSuccess).not.toBeNull());
+
+    await account.storage.saveSubject({ id: 's', name: 'First edit' });
+    await account.storage.saveSubject({ id: 's', name: 'Latest edit' });
+    await vi.waitFor(() => expect(account.cloud.rows.get('subjects:s')).toMatchObject({
+      data: { name: 'Latest edit' }, version: 1,
+    }), { timeout: 4000 });
+
+    account.sync.setOnline(false);
+    await account.storage.saveSubject({ id: 's', name: 'Offline edit' });
+    expect(account.cloud.rows.get('subjects:s')?.data).toMatchObject({ name: 'Latest edit' });
+    expect(await account.local.status()).toMatchObject({ pending: 1 });
+    account.sync.setOnline(true);
+    await vi.waitFor(() => expect(account.cloud.rows.get('subjects:s')?.data).toMatchObject({ name: 'Offline edit' }));
+  });
+
+  it('keeps a foreground request that arrives during the final download', async () => {
+    const account = device();
+    const pull = account.cloud.pull.bind(account.cloud);
+    let pulls = 0;
+    account.cloud.pull = async (...args) => {
+      const records = await pull(...args);
+      if (++pulls === 2) {
+        account.sync.request(0);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        account.cloud.rows.set('subjects:new', { entity: 'subjects', id: 'new', data: { id: 'new', name: 'Another device' }, version: 1, seq: '1' });
+      }
+      return records;
+    };
+    await account.sync.sync();
+    await vi.waitFor(async () => expect((await account.storage.load()).subjects).toEqual([{ id: 'new', name: 'Another device' }]));
+    expect(pulls).toBeGreaterThan(2);
+  });
+
+  it('shows attention only after repeated connection failures and clears it on recovery', async () => {
+    const account = device();
+    await account.storage.saveSubject({ id: 's', name: 'Safe locally' });
+    account.cloud.fail = true;
+    await account.sync.sync(true);
+    const first = account.sync.getSnapshot();
+    expect(first).toMatchObject({ phase: 'retrying', needsAttention: false, pending: 1 });
+    await account.sync.sync();
+    expect((await account.local.status()).state.retries).toBe(1);
+    await account.sync.sync(true);
+    expect(account.sync.getSnapshot().needsAttention).toBe(false);
+    await account.sync.sync(true);
+    expect(account.sync.getSnapshot().needsAttention).toBe(true);
+    account.cloud.fail = false;
+    await account.sync.sync(true);
+    expect(account.sync.getSnapshot()).toMatchObject({ phase: 'idle', needsAttention: false, pending: 0 });
+  });
+
   it('persists retry backoff and respects a lease held by another window', async () => {
     const a=device(); await a.storage.saveSubject({id:'s',name:'Offline'}); a.cloud.fail=true; await a.sync.sync(true);
     expect((await a.local.status()).state.retries).toBe(1); expect((await a.local.pending())).toHaveLength(1);

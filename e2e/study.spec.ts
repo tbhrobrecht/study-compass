@@ -126,7 +126,7 @@ test('timed exam expires after being left and resumed', async ({ page }) => {
   await page.getByRole('button', { name: 'Start mock exam' }).click();
   await page.getByRole('button', { name: 'Save & leave' }).click();
   await page.clock.fastForward(61_000);
-  await page.getByRole('button', { name: /Pick up where you left off/ }).click();
+  await page.getByRole('button', { name: /Resume/ }).click();
   await expect(page.getByRole('heading', { name: 'Exam complete' })).toBeVisible();
   await expect(page.getByText('0.00 / 2 points', { exact: false })).toBeVisible();
 });

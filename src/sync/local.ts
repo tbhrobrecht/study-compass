@@ -141,7 +141,7 @@ export class SyncLocal {
       await this.db.syncState.put({ ...state, cursor: state.pendingCursor });
       await this.db.syncInbox.clear();
     });
-    this.storage.notify();
+    this.storage.notify('sync');
   }
   async pending(): Promise<Operation[]> {
     const blocked = new Set((await this.db.syncConflicts.toArray()).map(c => c.key));
@@ -193,7 +193,7 @@ export class SyncLocal {
       }
       validateLibrary(await this.storage.load());
     });
-    this.storage.notify();
+    this.storage.notify('sync');
   }
   async resolve(key: string, choice: 'local' | 'cloud' | 'copy', expectedVersion?: number) {
     await this.db.transaction('rw', this.db.tables, async () => {

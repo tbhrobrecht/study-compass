@@ -19,8 +19,6 @@ export function Library({ library, category, storage, device, run, busy, notify,
   const groupLabel = categories[category].group;
   const labels = { subject: groupLabel, lecture: 'topic', deck: 'learning set' };
   const decks = library.decks.filter(deck => groups.some(group => group.id === deck.subjectId));
-  const deckIds = new Set(decks.map(deck => deck.id));
-  const itemCount = library.items.filter(item => deckIds.has(item.deckId)).length;
   const [materialDeck, setMaterialDeck] = useState<Deck | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [selectedDeckId, setDeckId] = useState('');
@@ -43,9 +41,17 @@ export function Library({ library, category, storage, device, run, busy, notify,
     open(kind, value, subjectId);
   };
 
-  return <div className="page-stack">
-    <div className="section-heading"><h1>Library</h1><span className="count-badge">{itemCount} {itemCount === 1 ? 'item' : 'items'}</span></div>
-    <div className="button-row"><button className="primary" onClick={() => openStructure('subject')}><IonIcon icon={addOutline} /> New {groupLabel}</button><button disabled={!groups.length} onClick={() => openStructure('lecture')}>New topic</button><button disabled={!groups.length} onClick={() => openStructure('deck')}>New learning set</button>{!!decks.length && <button className="text-button" onClick={() => destination.current?.focus()}><IonIcon icon={cloudUploadOutline} /> Import CSV</button>}</div>
+  return <div className="page-stack library-stack">
+    <div className="button-row library-actions">
+      {!!groups.length && <button className="primary" onClick={() => openStructure('deck')}>New learning set</button>}
+      <button className={groups.length ? undefined : 'primary'} onClick={() => openStructure('subject')}>
+        <IonIcon icon={addOutline} aria-hidden="true" /> New {groupLabel}
+      </button>
+      {!!groups.length && <button onClick={() => openStructure('lecture')}>New topic</button>}
+      {!!decks.length && <button className="text-button" onClick={() => destination.current?.focus()}>
+        <IonIcon icon={cloudUploadOutline} aria-hidden="true" /> Import file
+      </button>}
+    </div>
     {editor && <form className="panel editor" onSubmit={e => { e.preventDefault(); void run(async () => {
       if (editor.kind === 'subject') await storage.saveSubject({ id: editor.id, name: editor.name,
         ...(category === 'languages' && { language: { targetLocale: canonicalLocale(editor.targetLocale), referenceLocale: canonicalLocale(editor.referenceLocale) } }),
@@ -84,9 +90,12 @@ export function Library({ library, category, storage, device, run, busy, notify,
             const items = library.items.filter(i => i.deckId === deck.id);
             const stats = statistics(items, library.attempts);
             const cards = items.filter(i => i.kind === 'card').length;
-            return <div className="deck-row" key={deck.id}><div className="deck-symbol" aria-hidden="true"><IonIcon icon={layersOutline} /></div><div className="grow"><h3>{deck.name}</h3><p className="meta">{library.lectures.find(l => l.id === deck.lectureId)?.name ?? 'No topic'} · {items.length - cards} questions · {cards} cards</p><p className="meta">{stats.reviewed} reviewed{stats.accuracy !== null ? ` · ${Math.round(stats.accuracy * 100)}% ${category === 'languages' ? 'accuracy' : 'exact recall'}` : ''}</p></div>
-              <button className="text-button" onClick={() => { setEditor(null); setMaterialDeck(deck); }} aria-label={`Add material to ${deck.name}`}>Add material</button>
-              <button className="text-button" onClick={() => openStructure('deck', deck)} aria-label={`Edit learning set ${deck.name}`}>Edit</button>
+            const questions = items.length - cards;
+            const topic = library.lectures.find(l => l.id === deck.lectureId)?.name;
+            const summary = [topic, questions ? `${questions} ${questions === 1 ? 'question' : 'questions'}` : '', cards ? `${cards} ${cards === 1 ? 'card' : 'cards'}` : '', items.length ? `${stats.reviewed} reviewed` : 'Empty set'].filter(Boolean).join(' · ');
+            return <div className="deck-row" key={deck.id}><div className="deck-symbol" aria-hidden="true"><IonIcon icon={layersOutline} /></div><div className="grow"><h3>{deck.name}</h3><p className="meta">{summary}</p></div>
+              <div className="button-row deck-edit-actions"><button className="text-button" onClick={() => { setEditor(null); setMaterialDeck(deck); }} aria-label={`Add material to ${deck.name}`}>Add material</button>
+              <button className="text-button" onClick={() => openStructure('deck', deck)} aria-label={`Edit learning set ${deck.name}`}>Edit</button></div>
               {category === 'languages' && cards > 0 && <div className="button-row deck-study-actions">
                 <button className="primary" disabled={busy} aria-label={`Practice ${deck.name}`} onClick={() => onStudy('vocabulary-practice', deck.id)}>Practice</button>
                 <button disabled={busy} aria-label={`Flashcards for ${deck.name}`} onClick={() => onStudy('flashcard-review', deck.id)}>Flashcards</button>
@@ -96,7 +105,7 @@ export function Library({ library, category, storage, device, run, busy, notify,
           })}
         </section>)}
       </div>
-      <section className="panel import-panel" id="import"><h2>Import study material</h2><p className="muted">Choose an Excel workbook (.xlsx) or CSV to preview, then import into a learning set.</p>
+      <section className="panel import-panel" id="import"><h2>Import study material</h2>
         {!decks.length && <div className="notice"><p>{groups.length ? 'Create a learning set to save your import. You can choose and preview a file now.' : `Create a ${groupLabel}, then a learning set to save your import. You can preview a file now.`}</p><button onClick={() => openStructure(groups.length ? 'deck' : 'subject')}>{groups.length ? 'Create learning set' : `Create ${groupLabel}`}</button></div>}
         <label>Destination learning set<select ref={destination} disabled={!decks.length} value={deckId} onChange={e => { setDeckId(e.target.value); setImported(false); }}><option value="">{decks.length ? 'Choose a learning set' : 'Create a learning set first'}</option>{decks.map(d => <option key={d.id} value={d.id}>{library.subjects.find(s => s.id === d.subjectId)?.name} / {d.name}</option>)}</select></label>
         <label className="file-label">Choose Excel or CSV file<input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} onChange={e => { const file = e.target.files?.[0]; e.currentTarget.value = ''; if (file) void run(async () => { setSheets([]); setSheetIndex(0); setImported(false); setFilename(file.name); setSheets(await device.readStudyFile(file)); }); }} /></label>

@@ -49,7 +49,7 @@ export class StudyRuntime {
     sync?.start(this.online());
   }
   connection(online: boolean) { this.state.sync?.setOnline(online); }
-  focus() { this.state.sync?.request(0, true); }
+  focus() { this.state.sync?.request(0); }
   async guestSource(): Promise<{ name: string; data: Library } | null> {
     const id = this.state.user?.id;
     if (!id) return null;
