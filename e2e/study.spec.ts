@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openLibraryAdd, openLearningSet, closeLibraryManagement } from './library-navigation';
 import { offlineHost } from './offline-host';
 
 async function example(page: Page, url = '/') {
@@ -46,6 +47,7 @@ test('quick practice persists selections, feedback and bookmarks through an offl
 
 test('imports both legacy CSV types with validation, duplicates and export', async ({ page }) => {
   await page.goto('/'); await nav(page, 'Library');
+  await openLibraryAdd(page);
   await page.getByRole('button', { name: 'New subject', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Microeconomics');
   await page.getByRole('button', { name: 'Save subject' }).click();
@@ -56,6 +58,7 @@ test('imports both legacy CSV types with validation, duplicates and export', asy
   await page.getByLabel('Name', { exact: true }).fill('Week 1');
   await page.getByRole('combobox', { name: 'Topic', exact: true }).selectOption({ label: 'Supply & demand' });
   await page.getByRole('button', { name: 'Save learning set' }).click();
+  await page.getByRole('button', { name: 'Import file', exact: true }).click();
   await page.getByLabel('Destination learning set').selectOption({ label: 'Microeconomics / Week 1' });
   const upload = page.getByLabel('Choose Excel or CSV file');
   const csv = Buffer.from('term,definition,formula\nElasticity,"A response,\nwith a second line.","ε = %ΔQ / %ΔP"\nElasticity,"A response,\nwith a second line.","ε = %ΔQ / %ΔP"');
@@ -76,12 +79,15 @@ test('imports both legacy CSV types with validation, duplicates and export', asy
   await expect(upload).toBeEnabled();
   await upload.setInputFiles({ name: 'tf.csv', mimeType: 'text/csv', buffer: Buffer.from(`${header}\nA price ceiling can cause a shortage.,True,False,,,a`) });
   await page.getByRole('button', { name: 'Import 1 new items' }).click();
+  await expect(page.getByText('Imported 1 new items. Existing progress preserved.')).toBeVisible();
+  await closeLibraryManagement(page);
+  await openLearningSet(page, 'Microeconomics', 'Week 1');
   await page.getByText('View & export', { exact: true }).click();
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export cards', exact: true }).click();
   const download = await downloadPromise; expect(download.suggestedFilename()).toBe('Week 1-card.csv');
-  await nav(page, 'Study');
-  await page.getByRole('button', { name: 'Start Quick Practice' }).click();
+  await closeLibraryManagement(page, 'Microeconomics');
+  await page.getByRole('button', { name: 'Practice Week 1', exact: true }).click();
   await expect(page.locator('.answer').first()).toContainText('True');
   await expect(page.locator('.answer').nth(1)).toContainText('False');
 });

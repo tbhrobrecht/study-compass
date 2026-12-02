@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { IonApp, IonContent, IonFooter, IonHeader, IonIcon, IonPage, IonToolbar } from '@ionic/react';
-import { homeOutline, libraryOutline, statsChartOutline, settingsOutline, compassOutline, layersOutline, documentTextOutline, flashOutline, arrowForwardOutline, chevronForwardOutline, optionsOutline, moonOutline, sunnyOutline, createOutline } from 'ionicons/icons';
+import { addOutline, homeOutline, libraryOutline, statsChartOutline, settingsOutline, compassOutline, layersOutline, documentTextOutline, flashOutline, arrowForwardOutline, chevronForwardOutline, optionsOutline, moonOutline, sunnyOutline, createOutline } from 'ionicons/icons';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { Capacitor } from '@capacitor/core';
 import { type AnswerId, type Attempt, type Category, type Direction, type Filter, type Item, type Library as LibraryData, type Policy, type Session, defaultFilter, emptyLibrary, policies } from '../domain/model';
@@ -16,6 +16,7 @@ import { CategorySwitch, useCategorySwipe } from './CategorySwitch';
 import { mostRecentFirst, savedSessionDetails, sessionCategory } from '../domain/saved-sessions';
 import { Filters } from './Filters';
 import { Library } from './Library';
+import { LibraryManagement } from './LibraryManagement';
 import { SessionView } from './SessionView';
 
 type MainScreen = 'home' | 'library' | 'progress' | 'settings';
@@ -61,6 +62,7 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [screen, setScreen] = useState<Screen>('home');
+  const [management, setManagement] = useState<{ groupId?: string; opener: HTMLButtonElement; scroll?: HTMLElement; top: number } | null>(null);
   const [activeId, setActiveId] = useState('');
   const [sessionReturn, setSessionReturn] = useState<SessionReturn>('home');
   const categoryKey = `studycompass.category:${profile}`;
@@ -84,6 +86,7 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
 
   useEffect(() => {
     if (showAccount) {
+      setManagement(null);
       saveView('sessionStorage', sessionKey, null);
       setScreen('settings');
     }
@@ -162,6 +165,7 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
   const resume = savedSessions[0];
   const navigate = (next: Screen) => {
     saveView('sessionStorage', sessionKey, null);
+    setManagement(null);
     setScreen(next); setNotice(''); setError('');
   };
   const openSession = (saved: Session, returnTo: SessionReturn) => {
@@ -306,8 +310,26 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
   const activeNav = screen === 'exam' || screen === 'session' ? 'home' : screen;
   const mainScreen = screen !== 'session' && screen !== 'exam';
   const hasCategories = mainScreen && screen !== 'settings';
-  const swipe = useCategorySwipe(ready && hasCategories && !busy, category, switchCategory);
+  const swipe = useCategorySwipe(ready && hasCategories && !busy && !management, category, switchCategory);
   const nextThemeLabel = dark ? 'Switch to day mode' : 'Switch to night mode';
+
+  const clearFeedback = () => { setNotice(''); setError(''); };
+  const openManagement = async (opener: HTMLButtonElement, groupId?: string) => {
+    const scroll = await content.current?.getScrollElement();
+    if (!opener.isConnected) return;
+    setManagement({ groupId, opener, scroll, top: scroll?.scrollTop ?? 0 });
+    clearFeedback();
+  };
+  const dismissManagement = () => {
+    if (!management) return;
+    setManagement(null); clearFeedback();
+    management.opener.focus({ preventScroll: true });
+    if (management.scroll) management.scroll.scrollTop = management.top;
+  };
+  const feedback = <>
+    {error && <div className="error-box global-message" role="alert"><strong>Couldn’t complete that action.</strong><p>{error}</p><button onClick={() => ready ? setError('') : window.location.reload()}>{ready ? 'Dismiss' : 'Reload'}</button></div>}
+    {notice && <div className="notice global-message" role="status"><span>{notice}</span><button className="text-button" onClick={() => setNotice('')}>Dismiss</button></div>}
+  </>;
 
   return <IonApp><IonPage className={`app-frame${mainScreen ? ' main-frame' : ''}${focused ? ' study-focus' : ''}`}>
     {!focused && <IonHeader className="ion-no-border">
@@ -335,12 +357,15 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     </IonFooter>}
     <IonContent ref={content} scrollY={!reviewingFlashcards && !practicingVocabulary}><main {...swipe} ref={main} tabIndex={-1} className={`shell ${mainScreen ? 'main-shell' : ''}${hasCategories ? ' category-swipe' : ''} ${screen === 'session' ? 'session-shell' : ''}${reviewingFlashcards ? ' flashcard-session-shell' : ''}${practicingVocabulary ? ' vocabulary-session-shell' : ''}`}>
       {!Capacitor.isNativePlatform() && <PwaStatus studying={screen === 'session'} busy={busy} focused={focused} />}
-      {error && <div className="error-box global-message" role="alert"><strong>Couldn’t complete that action.</strong><p>{error}</p><button onClick={() => ready ? setError('') : window.location.reload()}>{ready ? 'Dismiss' : 'Reload'}</button></div>}
-      {notice && <div className="notice global-message" role="status"><span>{notice}</span><button className="text-button" onClick={() => setNotice('')}>Dismiss</button></div>}
+      {!management && feedback}
       {!ready ? <div className="empty"><h1>Opening your study space…</h1><p className="muted">Your library stays on this device.</p></div> : <>
-      {mainScreen && <div className="screen-heading">
+      {mainScreen && <div className={`screen-heading${screen === 'library' ? ' library-heading' : ''}`}>
         <h1>{navItems.find(item => item.id === screen)?.title}</h1>
         {hasCategories && <CategorySwitch category={category} onChange={switchCategory} />}
+        {screen === 'library' && <button className="icon-button library-add" type="button" aria-label="Add content" aria-haspopup="dialog"
+          onClick={event => void openManagement(event.currentTarget)}>
+          <IonIcon icon={addOutline} aria-hidden="true" />
+        </button>}
       </div>}
       {mainScreen && screen !== 'settings' && syncAttention?.(() => navigate('settings'))}
       {screen === 'home' && <div className="page-stack">
@@ -406,7 +431,11 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
           </section>}
         </div>
       </div>}
-      {screen === 'library' && <Library key={category} library={library} category={category} storage={storage} device={device} run={run} busy={busy} notify={setNotice} onStudy={begin} />}
+      {screen === 'library' && <>
+        <Library library={library} category={category} busy={busy} onManage={(opener, id) => void openManagement(opener, id)} onStudy={begin} />
+        {management && <LibraryManagement library={library} category={category} groupId={management.groupId} storage={storage}
+          device={device} run={run} busy={busy} notify={setNotice} feedback={feedback} clearFeedback={clearFeedback} onClose={dismissManagement} />}
+      </>}
       {screen === 'exam' && <div className="page-stack narrow"><button className="text-button align-start" onClick={() => navigate('home')}>Back to Study</button><div><h1>Mock exam</h1><p className="muted">Choose your material, question count, and time limit. Feedback appears at the end.</p></div><form className="panel page-stack" onSubmit={e => { e.preventDefault(); begin('exam'); }}><Filters library={library} category={category} value={filter} onChange={setFilter} /><div className="two-columns"><label>Question count<input type="number" required min={1} max={1000} value={examCount} onChange={e => setExamCount(Number(e.target.value))} /></label><label>Time limit (minutes)<input type="number" required min={0} max={180} value={minutes} onChange={e => setMinutes(Number(e.target.value))} /><span className="meta">0 means no time limit</span></label></div><label>Scoring policy<select value={policy} onChange={e => setPolicy(e.target.value as Policy)}>{Object.entries(policies).map(([id, p]) => <option key={id} value={id}>{p.name}</option>)}</select></label><p className="notice">{policies[policy].description}</p><p className="muted">{matchingQuestions.length} questions available. This exam will contain {Math.min(examCount, matchingQuestions.length)} unique questions. Unanswered questions receive zero credit. The timer continues when the app is closed.</p><button className="primary" disabled={busy || !matchingQuestions.length}>Start mock exam</button></form></div>}
       {screen === 'session' && session && <SessionView key={session.id} session={session} library={library} now={now} busy={busy} focused={focused} onExit={() => navigate(sessionReturn)} onSelect={id => {
         if (session.deadline && Date.parse(device.now()) >= Date.parse(session.deadline)) { void run(() => finishExam(session)); return; }

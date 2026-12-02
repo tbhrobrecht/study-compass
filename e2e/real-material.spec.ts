@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { openLibraryAdd, openLibraryImport, closeLibraryManagement } from './library-navigation';
 import { expect, test } from '@playwright/test';
 import { parseCsv } from '../src/domain/csv';
 import { contentKey } from '../src/domain/model';
@@ -20,17 +21,20 @@ if (csvPath) {
     try {
       await page.goto(host.url);
       await nav('Library');
+      await openLibraryAdd(page);
       await page.getByRole('button', { name: 'New subject', exact: true }).click();
       await page.getByLabel('Name', { exact: true }).fill(subject);
       await page.getByRole('button', { name: 'Save subject' }).click();
       await page.getByRole('button', { name: 'New learning set', exact: true }).click();
       await page.getByLabel('Name', { exact: true }).fill(`${subject} questions`);
       await page.getByRole('button', { name: 'Save learning set' }).click();
+      await page.getByRole('button', { name: 'Import file', exact: true }).click();
       await page.getByLabel('Destination learning set').selectOption({ label: `${subject} / ${subject} questions` });
       await page.getByLabel('Choose Excel or CSV file').setInputFiles(csvPath);
       await expect(page.getByText(`${parsed.total} rows · ${parsed.rows.length} new · ${parsed.duplicates} duplicates skipped`)).toBeVisible();
       await page.getByRole('button', { name: `Import ${parsed.rows.length} new items` }).click();
       await expect(page.getByText(`Imported ${parsed.rows.length} new items. Existing progress preserved.`)).toBeVisible();
+      await closeLibraryManagement(page);
       await nav('Settings');
       const downloadEvent = page.waitForEvent('download');
       await page.getByRole('button', { name: 'Download full backup' }).click();
@@ -62,12 +66,14 @@ if (csvPath) {
       await expect(page.locator('.question-text')).toHaveText(questionText);
       await expect(page.getByRole('button', { name: 'Next question' })).toBeVisible();
       await nav('Library');
+      await openLibraryImport(page);
       await page.getByLabel('Destination learning set').selectOption({ label: `${subject} / ${subject} questions` });
       await page.getByLabel('Choose Excel or CSV file').setInputFiles(csvPath);
       await expect(page.getByText(`${parsed.total} rows · 0 new · ${parsed.total} duplicates skipped`)).toBeVisible();
+      await closeLibraryManagement(page);
       await nav('Progress');
       await expect(page.getByText('100%', { exact: true }).first()).toBeVisible();
-      await expect(page.getByText('1 / ' + parsed.rows.length + ' reviewed', { exact: false }).first()).toBeVisible();
+      await expect(page.getByText('1 of ' + parsed.rows.length + ' reviewed', { exact: false }).first()).toBeVisible();
       const afterEvent = page.waitForEvent('download');
       await nav('Settings');
       await page.getByRole('button', { name: 'Download full backup' }).click();
