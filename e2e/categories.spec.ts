@@ -639,6 +639,7 @@ test('uploads an HSK workbook before creating a learning set and preserves its l
   const exported = parseCsv(await readFile((await download.path())!, 'utf8'));
   expect(exported.rows[0]).toMatchObject({ term: '学习', definition: 'To study', metadata: { 'no.': '1', level: '6', 'mastered ☐': 'true', pinyin: 'xué xí' } });
   // A corrupt workbook clears the previous preview and leaves storage untouched.
+  await expect(upload).toBeEnabled();
   await upload.setInputFiles({ name: 'invalid.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('invalid') });
   await expect(page.getByText(/Could not read this Excel workbook/)).toBeVisible();
   await expect(page.locator('.import-preview')).toHaveCount(0);
@@ -650,6 +651,7 @@ test('uploads an HSK workbook before creating a learning set and preserves its l
   await page.reload();
   await mainNav(page, 'Library');
   await category(page, 'Languages');
+  await expect(upload).toBeEnabled();
   await upload.setInputFiles('e2e/fixtures/hsk-synthetic.xlsx');
   await page.getByRole('combobox', { name: 'Worksheet', exact: true }).selectOption({ label: 'Vocabulary' });
   await expect(page.getByText('1 rows · 0 new · 1 duplicates skipped')).toBeVisible();
