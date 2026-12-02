@@ -89,8 +89,15 @@ test('Study, Library and Progress keep languages and subjects together', async (
 test('four main screens fit narrow phones in light and dark mode', async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   await restoreSessions(page);
-  await page.getByRole('status').filter({ hasText: 'StudyCompass is ready for offline use.' })
-    .getByRole('button', { name: 'Dismiss' }).click();
+  const offlineReady = page.getByRole('status').filter({ hasText: 'StudyCompass is ready for offline use.' });
+  await expect(offlineReady).toBeVisible();
+  const studyHeading = page.getByRole('heading', { name: 'Study', exact: true });
+  const headingOffset = () => studyHeading.evaluate(element => element.getBoundingClientRect().top
+    - element.closest('.shell')!.getBoundingClientRect().top);
+  const headingWithNotice = await headingOffset();
+  await offlineReady.getByRole('button', { name: 'Dismiss' }).click();
+  expect(await headingOffset()).toBe(headingWithNotice);
+  await nav(page, 'Library').click();
   for (const tone of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: tone, reducedMotion: 'reduce' });
     for (const width of [320, 390, 768, 1280]) {

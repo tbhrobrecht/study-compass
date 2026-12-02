@@ -351,7 +351,6 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
       </nav>
     </IonFooter>}
     <IonContent ref={content} scrollY={!reviewingFlashcards && !practicingChoices}><main ref={main} tabIndex={-1} className={`shell ${mainScreen ? 'main-shell' : ''} ${screen === 'session' ? 'session-shell' : ''}${reviewingFlashcards ? ' flashcard-session-shell' : ''}${practicingChoices ? ' vocabulary-session-shell' : ''}`}>
-      {!Capacitor.isNativePlatform() && <PwaStatus studying={screen === 'session'} busy={busy} focused={focused} />}
       {!management && feedback}
       {!ready ? <div className="empty"><h1>Opening your study space…</h1><p className="muted">Your library stays on this device.</p></div> : <>
       {mainScreen && <div className={`screen-heading${screen === 'library' ? ' library-heading' : ''}`}>
@@ -454,6 +453,7 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
         <details className="panel settings-disclosure"><summary>Install on iPhone</summary><p className="muted">Open the deployed HTTPS address in Safari. Tap Share, then Add to Home Screen. Open StudyCompass from its icon, wait for “ready for offline use”, then import your decks. Keep the same address when returning to your library.</p></details>
       </div>}
       </>}
+      {!Capacitor.isNativePlatform() && <PwaStatus studying={screen === 'session'} busy={busy} focused={focused} />}
     </main></IonContent>
   </IonPage></IonApp>;
 }

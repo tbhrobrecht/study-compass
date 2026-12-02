@@ -189,7 +189,8 @@ progress::-moz-progress-bar { background: var(--primary); }
 }
 .error-box { background: var(--error-bg); border: 1px solid var(--error-line); color: var(--error-ink); }
 .error-box p { margin-top: 4px; }
-.global-message, .pwa-banner { margin-bottom: 18px; }
+.global-message { margin-bottom: 18px; }
+.pwa-banner { margin-top: 18px; }
 .global-message.notice, .pwa-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .empty { text-align: center; padding: 32px 18px; }
 .editor { max-width: 650px; }
