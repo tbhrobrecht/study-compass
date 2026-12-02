@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import Dexie from 'dexie';
 import { DexieStorage, StudyDatabase } from '../src/storage/dexie';
 import { SyncLocal } from '../src/sync/local';
 import { SyncCoordinator } from '../src/sync/coordinator';
@@ -34,6 +35,66 @@ function device(cloud = new Cloud()) { const storage = new DexieStorage(new Stud
 afterEach(async () => { runners.splice(0).forEach(r => r.stop()); for (const s of stores.splice(0)) await s.db.delete(); });
 
 describe('durable account synchronisation', () => {
+  it('replays a download staged before hint support and uploads the original pending edit', async () => {
+    const account = device();
+    const target = { ...card, id: 'hello', term: 'Bonjour', definition: 'Hello' };
+    const distractor = { ...card, id: 'thanks', term: 'Merci', definition: 'Thank you' };
+    const subject = { id: 'fr', name: 'French', language: { targetLocale: 'fr', referenceLocale: 'en' } };
+    const library = { ...emptyLibrary(), subjects: [subject], items: [target, distractor],
+      decks: [{ id: target.deckId, subjectId: subject.id, lectureId: null, name: 'Greetings', createdAt: now }] };
+    await account.storage.restore(library);
+    const session = prepareVocabularyQuestion(startSession('cards', [target], { ...defaultFilter, category: 'languages' },
+      'all-or-nothing', 'practice', now, 1, 0, { type: 'vocabulary-practice', direction: 'target-first' }), library, () => 0);
+    await account.storage.commitSession(session, null);
+    const question = vocabularyQuestion(session, library.items)!;
+    const hinted = { ...session, vocabularyHints: nextVocabularyHint(session, question), revision: 1 };
+    await account.storage.commitSession(hinted, session.revision);
+    const answer = answerVocabulary(hinted, question, 'a', 'assisted-answer', now)!;
+    await account.storage.commitSession(answer.next, hinted.revision, [answer.attempt!]);
+    await account.sync.sync(true);
+
+    const [committed, ...unapplied] = await account.cloud.pull('0', 200);
+    const staged = unapplied.map(record => {
+      if (record.entity === 'attempts' && record.data && 'vocabulary' in record.data) {
+        delete record.data.vocabulary?.hints; // Pre-hint builds stripped this field.
+      }
+      return { ...record, key: keyOf(record.entity, record.id) };
+    });
+    const name = `sync-upgrade-${crypto.randomUUID()}`;
+    const old = new Dexie(name);
+    old.version(5).stores({ subjects: 'id', lectures: 'id,subjectId', decks: 'id,subjectId,lectureId',
+      items: 'id,deckId,kind', attempts: 'id,itemId,sessionId,at,vocabulary.optionId', sessions: 'id,mode,status,updatedAt',
+      bookmarks: 'id,at', settings: 'id', syncOutbox: 'key,entity,changedAt', syncVersions: 'key',
+      syncConflicts: 'key,entity', syncState: 'id', syncInbox: 'key', syncFlags: 'id' });
+    const key = keyOf('subjects', subject.id);
+    const edited = { ...subject, name: 'French practice' };
+    const edit = { key, opId: crypto.randomUUID(), entity: 'subjects', id: subject.id, baseVersion: committed.version,
+      data: edited, changedAt: now } satisfies Operation;
+    try {
+      await old.table('subjects').put(edited);
+      await old.table('syncVersions').put({ key, version: committed.version, data: subject });
+      await old.table('syncOutbox').put(edit);
+      await old.table('syncInbox').bulkPut(staged);
+      await old.table('syncState').put({ id: 'sync', cursor: committed.seq, pendingCursor: staged.at(-1)!.seq,
+        lastSuccess: now, retries: 5, retryAt: Date.now() + 60_000 });
+    } finally { old.close(); }
+
+    const storage = new DexieStorage(new StudyDatabase(name), true);
+    stores.push(storage);
+    const local = new SyncLocal(storage);
+    const sync = new SyncCoordinator(local, account.cloud);
+    runners.push(sync);
+    expect(await local.status()).toMatchObject({ pending: 1, state: {
+      cursor: committed.seq, pendingCursor: committed.seq, lastSuccess: now, retries: 0, retryAt: 0,
+    } });
+    expect(await storage.load()).toMatchObject({ subjects: [edited] });
+    expect(await local.pending()).toEqual([edit]);
+    await sync.sync();
+    expect(sync.getSnapshot()).toMatchObject({ phase: 'idle', pending: 0, error: null });
+    expect((await storage.load()).attempts).toEqual([answer.attempt]);
+    expect(account.cloud.rows.get(key)?.data).toEqual(edited);
+  });
+
   it('does not rewrite records or invalidate local session revisions on matching acknowledgements and download echoes', async () => {
     const a = device(); await a.storage.restore(fixture());
     const before = await a.storage.load();

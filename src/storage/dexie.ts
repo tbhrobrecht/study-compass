@@ -26,6 +26,17 @@ export class StudyDatabase extends Dexie {
     this.version(4).stores({});
     // Index the optional distractor reference for cloud item deduplication.
     this.version(5).stores({ attempts: 'id,itemId,sessionId,at,vocabulary.optionId' });
+    this.version(6).stores({}).upgrade(async tx => {
+      const stateTable = tx.table<SyncState>('syncState');
+      const state = await stateTable.get('sync');
+      if (!state || state.pendingCursor === state.cursor) return;
+
+      // Older builds could strip vocabulary hints before staging a download,
+      // leaving scores that fail validation even after updating the app.
+      // Replay only the unapplied download from the last committed cursor.
+      await tx.table('syncInbox').clear();
+      await stateTable.put({ ...state, pendingCursor: state.cursor, retries: 0, retryAt: 0 });
+    });
     this.on('versionchange', () => this.close());
   }
 }

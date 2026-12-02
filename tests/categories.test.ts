@@ -63,7 +63,7 @@ describe('category boundaries and migration', () => {
     const storage = new DexieStorage(new StudyDatabase(name), true);
     try {
       const loaded = await storage.load();
-      expect(storage.db.verno).toBe(5);
+      expect(storage.db.verno).toBe(6);
       expect(loaded).toEqual(data);
       expect(categoryOf(loaded.subjects[0])).toBe('subjects');
       expect(await storage.db.syncOutbox.count()).toBe(0);
