@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { App } from './App';
-import { AccountPanel, MergeReview, SyncStatus } from './Account';
+import { AccountPanel, MergeReview, SyncAttention } from './Account';
 import type { StudyRuntime } from '../platform/runtime';
 import type { Library } from '../domain/model';
 import { browserDevice } from '../platform/browser';
@@ -22,10 +22,11 @@ export function StudyRoot({ runtime, configError }: { runtime: StudyRuntime; con
   }, [runtime]);
   useEffect(() => { setMerge(null); }, [state.storage]);
   if (!state.storage) return state.error ? <section className="shell" role="alert"><h1>Local storage needs attention</h1><p>{state.error}</p><p>Your study databases have not been reset. Restore browser storage access and reload.</p></section> : <p className="shell muted" role="status">Opening your local study space…</p>;
-  return <><App key={state.storage.db.name} storage={state.storage} device={browserDevice}
+  const { sync } = state;
+  return <><App key={state.storage.db.name} profile={state.storage.db.name} storage={state.storage} device={browserDevice}
     showAccount={state.recovery}
-    status={state.sync && state.user ? <SyncStatus sync={state.sync} email={state.user.email} /> : undefined}
-    account={runtime.auth ? <AccountPanel key={state.storage.db.name} auth={runtime.auth} runtime={runtime} sync={state.sync} onGuest={source => setMerge({ source: source.data, guestName: source.name })} /> : <section className="panel"><h2>Your account</h2><p>{configError ?? 'Cloud accounts are not configured for this installation. Your guest library works offline. See the Supabase setup guide to enable sync.'}</p></section>}
+    syncAttention={sync ? openSettings => <SyncAttention sync={sync} openSettings={openSettings} /> : undefined}
+    account={runtime.auth ? <AccountPanel key={state.storage.db.name} auth={runtime.auth} runtime={runtime} sync={state.sync} onGuest={source => setMerge({ source: source.data, guestName: source.name })} /> : <section className="panel"><h2>Your account</h2><p>{configError ?? 'This installation uses a guest library stored on this device.'}</p></section>}
     restoreAccount={state.sync ? source => setMerge({ source }) : undefined} />
     {merge && state.sync && <MergeReview key={state.storage.db.name} local={state.sync.local} source={merge.source} guestName={merge.guestName} runtime={runtime} onClose={() => setMerge(null)} />}
   </>;
