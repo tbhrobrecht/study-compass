@@ -1,12 +1,11 @@
-import { categories, groupsIn } from '../domain/categories';
-import type { Category, Filter, Library } from '../domain/model';
+import type { Filter, Library } from '../domain/model';
 
-export function Filters({ library, category, value, onChange, targets = true }: { library: Library; category: Category; value: Filter; onChange: (value: Filter) => void; targets?: boolean }) {
-  const groups = groupsIn(library, category);
+export function Filters({ library, value, onChange, targets = true }: { library: Library; value: Filter; onChange: (value: Filter) => void; targets?: boolean }) {
+  const groups = library.subjects;
   const groupIds = new Set(groups.filter(g => !value.subjectId || g.id === value.subjectId).map(g => g.id));
   return <div className="filters">
-    <label className="group-label">{categories[category].group}<select value={value.subjectId} onChange={e => onChange({ ...value, subjectId: e.target.value, lectureId: '', deckId: '' })}>
-      <option value="">All {categories[category].label.toLowerCase()}</option>{groups.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+    <label>Subject or language<select value={value.subjectId} onChange={e => onChange({ ...value, subjectId: e.target.value, lectureId: '', deckId: '' })}>
+      <option value="">All groups</option>{groups.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
     </select></label>
     <label>Topic<select value={value.lectureId} onChange={e => onChange({ ...value, lectureId: e.target.value, deckId: '' })}>
       <option value="">All topics</option>{library.lectures.filter(l => groupIds.has(l.subjectId)).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}

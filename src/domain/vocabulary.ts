@@ -16,6 +16,8 @@ const detailFields = [
   { label: 'Literal breakdown', aliases: ['literal breakdown'] },
 ];
 
+export const vocabularyDetailHeaders = new Set(detailFields.flatMap(field => field.aliases));
+
 export function vocabularyDetails(metadata: Readonly<Record<string, string>>) {
   return detailFields.flatMap(field => Object.entries(metadata)
     .filter(([key, value]) => value.trim() && field.aliases.includes(vocabularyHeader(key)))

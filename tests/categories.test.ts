@@ -1,7 +1,7 @@
 import Dexie from 'dexie';
 import { describe, expect, it } from 'vitest';
 import { createBackup, parseBackup } from '../src/domain/backup';
-import { canonicalLocale, categoryOf } from '../src/domain/categories';
+import { canonicalLocale, categoryForDeck, categoryOf } from '../src/domain/categories';
 import { cardSides, evaluateExercise, exerciseFor } from '../src/domain/exercises';
 import { defaultFilter, type Attempt, type Card } from '../src/domain/model';
 import { nextQuestion, selectExerciseItems, selectItems, startSession, statistics } from '../src/domain/study';
@@ -69,6 +69,29 @@ describe('category boundaries and migration', () => {
       expect(await storage.db.syncOutbox.count()).toBe(0);
       expect(parseBackup(JSON.stringify({ format: 'studycompass', version: 1, exportedAt: now, library: loaded }))).toEqual(data);
     } finally { await storage.db.delete(); }
+  });
+
+  it('opens both existing set types together without changing persisted history or exercise state', async () => {
+    const name = `unified-${crypto.randomUUID()}`;
+    const current = new DexieStorage(new StudyDatabase(name));
+    const data = bilingualLibrary();
+    data.sessions.push({ ...typedSession(), answered: true, revision: 1 });
+    data.attempts.push(typedAttempt);
+    data.bookmarks.push({ id: vocabulary.id, at: now });
+    await current.restore(data);
+    current.db.close();
+    const upgraded = new DexieStorage(new StudyDatabase(name), true);
+    try {
+      const loaded = await upgraded.load();
+      expect(categoryForDeck(loaded, 'd1')).toBe('subjects');
+      expect(categoryForDeck(loaded, deck.id)).toBe('languages');
+      expect(selectExerciseItems(loaded, defaultFilter, undefined, 'cards').map(item => item.id)).toEqual([card.id, vocabulary.id]);
+      expect(selectExerciseItems(loaded, defaultFilter, undefined, 'typed-translation')).toEqual([vocabulary]);
+      expect(loaded.sessions).toEqual(data.sessions);
+      expect(loaded.attempts).toEqual(data.attempts);
+      expect(loaded.bookmarks).toEqual(data.bookmarks);
+      expect(await upgraded.db.syncOutbox.count()).toBe(0);
+    } finally { await upgraded.db.delete(); }
   });
 
   it('validates locale and hierarchy, and keeps IDs and outbox metadata when reorganising', async () => {

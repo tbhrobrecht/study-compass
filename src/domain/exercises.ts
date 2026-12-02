@@ -32,7 +32,8 @@ export function exerciseSettings(id: ExerciseId, direction: Direction): Exercise
 }
 
 export function isFlashcardReview(session: Session) {
-  return session.exercise?.type === 'flashcard-review' || session.exercise?.type === 'translation-cards';
+  const interaction = exerciseFor(session).interaction;
+  return interaction === 'browse' || interaction === 'recall';
 }
 
 export function cardSides(card: Card, exercise?: Exercise) {

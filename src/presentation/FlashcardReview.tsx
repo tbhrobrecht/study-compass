@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { IonIcon } from '@ionic/react';
 import { arrowBackOutline, bookmark, bookmarkOutline, chevronBackOutline, chevronForwardOutline, layersOutline } from 'ionicons/icons';
-import type { Card, Item, Library, Session } from '../domain/model';
+import type { Attempt, Card, Item, Library, Session } from '../domain/model';
 import { cardSides } from '../domain/exercises';
 import { groupForDeck } from '../domain/categories';
 import { flashcardVocabulary } from '../domain/vocabulary';
@@ -304,7 +304,7 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
             </div>
           </div>
           <div ref={lower} className="flashcard-lower">
-            <button className="flashcard-turn" aria-label={revealed ? 'Hide translation' : 'Show translation'}
+            <button className="flashcard-turn" aria-label={language ? (revealed ? 'Hide translation' : 'Show translation') : (revealed ? 'Hide answer' : 'Reveal answer')}
               aria-describedby={titleId} aria-controls={`${translationId} ${answerId}`} aria-expanded={revealed}
               aria-disabled={locked || undefined} onClick={() => { if (!locked) onReveal(); }} />
             <div ref={answer} id={answerId} className="flashcard-answer" hidden={!revealed || (!details.length && !card.formula)} tabIndex={0}>
@@ -329,9 +329,9 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
   </div>;
 }
 
-export function FlashcardReview({ session, library, busy, onMove, onReveal, onBookmark, onExit }: {
+export function FlashcardReview({ session, library, busy, onMove, onReveal, onBookmark, onRate, onExit }: {
   session: Session; library: Library; busy: boolean; onMove: MoveCard;
-  onReveal: () => void; onBookmark: (item: Item) => void; onExit: () => void;
+  onReveal: () => void; onBookmark: (item: Item) => void; onRate: (rating: NonNullable<Attempt['recall']>) => void; onExit: () => void;
 }) {
   const [view, setView] = useState<View>({ kind: 'review' });
   const [query, setQuery] = useState('');
@@ -350,6 +350,9 @@ export function FlashcardReview({ session, library, busy, onMove, onReveal, onBo
   }, [library.items, session.queue]);
   const index = view.kind === 'preview' ? view.index : session.index;
   const revealed = view.kind === 'preview' ? view.revealed : session.revealed;
+  const card = cards[index];
+  const canRate = !session.exercise && !!card
+    && (!groupForDeck(library, card.deckId)?.language || session.filter.category === 'languages');
   const showOverview = () => setView({ kind: 'overview' });
 
   if (view.kind === 'overview') {
@@ -397,6 +400,10 @@ export function FlashcardReview({ session, library, busy, onMove, onReveal, onBo
       onReveal={view.kind === 'preview' ? () => setView({ ...view, revealed: !revealed }) : onReveal} />
       : <p role="status">Material unavailable</p>}
     {view.kind === 'review' && <div className="flashcard-footer">
+      {revealed && canRate && <div className="recall-grid" role="group" aria-label="Rate your recall">
+        {(['Again', 'Hard', 'Good', 'Easy'] as const).map(rating => <button key={rating} disabled={busy}
+          onClick={() => onRate(rating.toLowerCase() as NonNullable<Attempt['recall']>)}>{rating}</button>)}
+      </div>}
       <button className="text-button" disabled={busy} onClick={showOverview}><IonIcon icon={layersOutline} aria-hidden="true" /> All flashcards</button>
     </div>}
   </section>;

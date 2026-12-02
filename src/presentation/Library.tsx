@@ -2,15 +2,16 @@ import { IonIcon } from '@ionic/react';
 import { ellipsisHorizontalOutline, layersOutline } from 'ionicons/icons';
 import type { Category, Library as LibraryData } from '../domain/model';
 import type { ExerciseId } from '../domain/exercises';
-import { categories, groupsIn } from '../domain/categories';
+import { useState } from 'react';
+import { categoryOf } from '../domain/categories';
 
-export function Library({ library, category, busy, onManage, onStudy }: {
-  library: LibraryData; category: Category; busy: boolean;
+export function Library({ library, busy, onManage, onStudy }: {
+  library: LibraryData; busy: boolean;
   onManage: (button: HTMLButtonElement, groupId: string) => void;
   onStudy: (id: ExerciseId, deckId: string) => void;
 }) {
-  const groups = groupsIn(library, category);
-  const language = category === 'languages';
+  const [type, setType] = useState<Category | ''>('');
+  const groups = library.subjects.filter(group => !type || categoryOf(group) === type);
   const kindsByDeck = new Map<string, Set<LibraryData['items'][number]['kind']>>();
   for (const { deckId, kind } of library.items) {
     const kinds = kindsByDeck.get(deckId) ?? new Set();
@@ -19,12 +20,19 @@ export function Library({ library, category, busy, onManage, onStudy }: {
   }
 
   return <div className="library-collections">
-    {!groups.length && <p className="muted">Tap + to add a {categories[category].group} or import a file.</p>}
+    {!!library.subjects.length && <label className="library-filter">
+      <span className="sr-only">Filter by set type</span>
+      <select value={type} onChange={event => setType(event.target.value as Category | '')}>
+        <option value="">All sets</option><option value="languages">Languages</option><option value="subjects">Subjects</option>
+      </select>
+    </label>}
+    {!groups.length && <p className="muted">{type ? 'No sets of this type.' : 'Tap + to create a learning set or import a file.'}</p>}
     {groups.map(group => {
+      const language = categoryOf(group) === 'languages';
       const decks = library.decks.filter(deck => deck.subjectId === group.id);
       return <section className="library-collection" key={group.id} aria-label={group.name}>
         <div className="library-collection-heading">
-          <h2>{group.name}</h2>
+          <div><h2>{group.name}</h2><span className="meta">{language ? 'Language' : 'Subject'}</span></div>
           <button type="button" className="icon-button text-button" aria-label={`Manage ${group.name}`} aria-haspopup="dialog"
             onClick={event => onManage(event.currentTarget, group.id)}>
             <IonIcon icon={ellipsisHorizontalOutline} aria-hidden="true" />

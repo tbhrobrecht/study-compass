@@ -18,13 +18,14 @@ export function selectItems(library: Library, filter: Filter, kind?: Item['kind'
     (filter.target !== 'incorrect' || (latest.has(i.id) && !latest.get(i.id)!.perfect)) &&
     (filter.target !== 'bookmarked' || bookmarked.has(i.id)));
 }
-export function selectExerciseItems(library: Library, filter: Filter, category: Category, exercise: ExerciseId): Item[] {
+export function selectExerciseItems(library: Library, filter: Filter, category: Category | undefined, exercise: ExerciseId): Item[] {
   const definition = exercises[exercise];
-  if (!definition.categories.includes(category)) return [];
+  const scopedCategory = category ?? (definition.categories.length === 1 ? definition.categories[0] : undefined);
+  if (scopedCategory && !definition.categories.includes(scopedCategory)) return [];
   const target = exercise === 'flashcard-review' ? 'all' : filter.target;
   const source = exercise === 'vocabulary-practice' && target === 'incorrect'
     ? { ...library, attempts: library.attempts.filter(a => a.vocabulary) } : library;
-  return selectItems(source, { ...filter, category, target }, definition.itemKind);
+  return selectItems(source, { ...filter, category: scopedCategory, target }, definition.itemKind);
 }
 
 export function startSession(mode: Session['mode'], items: Item[], filter: Filter, policy: Session['policy'], id: string, now: string, count = items.length, minutes = 0, exercise?: Exercise): Session {

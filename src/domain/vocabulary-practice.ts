@@ -75,6 +75,10 @@ export function vocabularyQuestion(session: Session, items: readonly Item[]): Qu
     options: optionCards.map((option, index) => ({ id: AnswerId.options[index], text: option.definition })) };
 }
 
+export function nextDistractor(question: Question, session: Pick<Session, 'optionOrder' | 'selected'>, eliminated: readonly AnswerId[]) {
+  return session.optionOrder.find(id => !question.correct.includes(id) && !session.selected.includes(id) && !eliminated.includes(id));
+}
+
 export function nextVocabularyHint(session: Session, question: Question): Session['vocabularyHints'] {
   if (session.exercise?.type !== 'vocabulary-practice' || session.status !== 'active'
     || session.answered || question.options.length < 2) return;
@@ -84,7 +88,7 @@ export function nextVocabularyHint(session: Session, question: Question): Sessio
     if (example) return { example, eliminated: [] };
   }
   const eliminated = hints?.eliminated ?? [];
-  const distractor = session.optionOrder.find(id => !question.correct.includes(id) && !session.selected.includes(id) && !eliminated.includes(id));
+  const distractor = nextDistractor(question, session, eliminated);
   if (distractor) return { ...hints, eliminated: [...eliminated, distractor] };
 }
 

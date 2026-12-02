@@ -18,6 +18,10 @@ export function groupForDeck(library: Library, deckId: string) {
   return library.subjects.find(group => group.id === deck?.subjectId);
 }
 
+export function categoryForDeck(library: Library, deckId: string): Category {
+  return groupForDeck(library, deckId)?.language ? 'languages' : 'subjects';
+}
+
 export function canonicalLocale(value: string) {
   try {
     const [locale] = Intl.getCanonicalLocales(value.trim());

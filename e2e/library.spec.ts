@@ -5,7 +5,6 @@ import { card, now } from '../tests/fixtures';
 import { closeLibraryManagement, openLearningSet, openLibraryAdd } from './library-navigation';
 
 const nav = (page: Page, name: string) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true });
-const category = (page: Page, name: string) => page.getByRole('navigation', { name: 'Learning category' }).getByRole('button', { name, exact: true });
 
 async function restoreLibrary(page: Page, library: Library) {
   await page.goto('/');
@@ -18,7 +17,7 @@ async function restoreLibrary(page: Page, library: Library) {
   await nav(page, 'Library').click();
 }
 
-test('opens contextual management and restores the Library category, scroll and focus', async ({ page }) => {
+test('opens contextual management and restores the Library type filter, scroll and focus', async ({ page }) => {
   const language = { targetLocale: 'fr', referenceLocale: 'en' };
   const library = emptyLibrary();
   library.subjects = Array.from({ length: 20 }, (_, index) => ({
@@ -27,18 +26,18 @@ test('opens contextual management and restores the Library category, scroll and 
   library.subjects.push({ id: 'subject', name: 'Economics' });
   await restoreLibrary(page, library);
 
+  const typeFilter = page.getByRole('combobox', { name: 'Filter by set type' });
+  await expect(typeFilter).toHaveValue('');
+  await expect(page.getByRole('heading', { name: 'Economics' })).toBeVisible();
+  await typeFilter.selectOption('subjects');
+  await expect(page.getByRole('heading', { name: 'Language 20' })).toHaveCount(0);
+  await typeFilter.selectOption('languages');
+  await expect(page.getByRole('heading', { name: 'Economics' })).toHaveCount(0);
   await openLibraryAdd(page);
-  await expect(page.getByRole('heading', { name: 'Add to subjects' })).toBeFocused();
-  await expect(page.getByRole('button', { name: 'New subject', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'New language', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Add content' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'New learning set' })).toBeVisible();
   await closeLibraryManagement(page);
   await expect(page.getByRole('button', { name: 'Add content' })).toBeFocused();
-
-  await category(page, 'Languages').click();
-  await openLibraryAdd(page);
-  await expect(page.getByRole('heading', { name: 'Add to languages' })).toBeFocused();
-  await expect(page.getByRole('button', { name: 'New language', exact: true })).toBeVisible();
-  await closeLibraryManagement(page);
 
   const opener = page.getByRole('button', { name: 'Manage Language 20', exact: true });
   await opener.scrollIntoViewIfNeeded();
@@ -50,8 +49,43 @@ test('opens contextual management and restores the Library category, scroll and 
   await expect(manager.getByRole('button', { name: 'Edit language' })).toBeVisible();
   await closeLibraryManagement(page);
   await expect(opener).toBeFocused();
-  await expect(category(page, 'Languages')).toHaveAttribute('aria-pressed', 'true');
+  await expect(typeFilter).toHaveValue('languages');
   await expect.poll(scrollTop).toBe(position);
+});
+
+test('creates both set types in one manager and validates their file headers', async ({ page }) => {
+  await page.goto('/');
+  await nav(page, 'Library').click();
+  await openLibraryAdd(page);
+  const dialog = page.getByRole('dialog');
+  const newSet = dialog.getByRole('button', { name: 'New learning set' });
+  const save = dialog.getByRole('button', { name: 'Save learning set' });
+  await newSet.click();
+  await expect(dialog.getByText('Subject fields and file headers')).toBeVisible();
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Formulas');
+  await dialog.getByRole('textbox', { name: 'Subject name' }).fill('Physics');
+  await save.click();
+  await expect(dialog.getByText('Saved to your library.')).toBeVisible();
+
+  await newSet.click();
+  await dialog.getByRole('button', { name: 'Language', exact: true }).click();
+  await expect(dialog.getByText('Language fields and file headers')).toBeVisible();
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Basics');
+  await dialog.getByRole('textbox', { name: 'Language name' }).fill('French');
+  await dialog.getByRole('textbox', { name: 'Target language tag' }).fill('fr');
+  await save.click();
+  await expect(dialog.getByText('Saved to your library.')).toBeVisible();
+
+  await dialog.getByRole('button', { name: 'Import file', exact: true }).click();
+  const upload = dialog.getByLabel('Choose Excel or CSV file');
+  await upload.setInputFiles({ name: 'missing.csv', mimeType: 'text/csv', buffer: Buffer.from('Word,Pinyin\nBonjour,bɔ̃ʒuʁ') });
+  await expect(dialog.getByText(/Vocabulary needs term and definition/)).toBeVisible();
+  await upload.setInputFiles({ name: 'french.csv', mimeType: 'text/csv', buffer: Buffer.from('Word,English Translation\nBonjour,Hello') });
+  await dialog.getByRole('button', { name: 'Import 1 new items' }).click();
+  await expect(dialog.getByText(/Imported 1 new items/)).toBeVisible();
+  await closeLibraryManagement(page);
+  await expect(page.getByRole('heading', { name: 'Physics' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Flashcards for Basics' })).toBeEnabled();
 });
 
 test('keeps set management off the collection and launches each exact set', async ({ page }, testInfo) => {
@@ -72,7 +106,6 @@ test('keeps set management off the collection and launches each exact set', asyn
   ];
   await page.setViewportSize({ width: 320, height: 700 });
   await restoreLibrary(page, library);
-  await category(page, 'Languages').click();
   const ready = page.getByRole('status').filter({ hasText: 'StudyCompass is ready for offline use.' });
   await ready.getByRole('button', { name: 'Dismiss' }).click();
   await expect(page.getByText('View & export', { exact: true })).toHaveCount(0);

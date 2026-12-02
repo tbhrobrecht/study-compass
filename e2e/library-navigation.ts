@@ -17,3 +17,8 @@ export async function closeLibraryManagement(page: Page, group?: string) {
   await page.getByRole('button', { name: 'Back to Library', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 }
+
+export async function openNewGroup(page: Page, type: 'Language' | 'Subject') {
+  await page.getByRole('button', { name: 'New group', exact: true }).click();
+  await page.getByRole('button', { name: type, exact: true }).click();
+}

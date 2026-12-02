@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openLibraryAdd, openLibraryImport, openLearningSet, closeLibraryManagement } from './library-navigation';
+import { openNewGroup, openLibraryAdd, openLibraryImport, openLearningSet, closeLibraryManagement } from './library-navigation';
 import { readFile } from 'node:fs/promises';
 import { createBackup } from '../src/domain/backup';
 import { parseCsv } from '../src/domain/csv';
@@ -7,16 +7,14 @@ import { emptyLibrary } from '../src/domain/model';
 import { offlineHost } from './offline-host';
 
 const mainNav = (page: Page, name: string) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click();
-const category = (page: Page, name: string) => page.getByRole('navigation', { name: 'Learning category' }).getByRole('button', { name, exact: true }).click();
 
 const flashcardSurface = (page: Page) => page.locator('.flashcard-surface');
 const flashcardLowerArea = (page: Page) => page.locator('.flashcard-current .flashcard-lower');
 
 async function addLanguage(page: Page) {
   await mainNav(page, 'Library');
-  await category(page, 'Languages');
   await openLibraryAdd(page);
-  await page.getByRole('button', { name: 'New language' }).click();
+  await openNewGroup(page, 'Language');
   await page.getByLabel('Name', { exact: true }).fill('French');
   await page.getByLabel('Target language tag').fill('fr-FR');
   await page.getByRole('button', { name: 'Save language' }).click();
@@ -37,12 +35,13 @@ async function addLanguage(page: Page) {
   await closeLibraryManagement(page, 'French');
 }
 
-test('isolates categories and persists reverse typed results across a reload', async ({ page }) => {
+test('scopes practice by group and persists reverse typed results across a reload', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Try the example deck' }).click();
   await addLanguage(page);
-  await expect(page.getByRole('heading', { name: 'Management foundations' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Management foundations' })).toBeVisible();
   await mainNav(page, 'Study');
+  await page.getByRole('button', { name: /^French/ }).click();
   await expect(page.getByRole('button', { name: 'Start Quick Practice' })).toBeDisabled();
   await page.getByLabel('Translation direction').selectOption('reference-first');
   await page.getByRole('button', { name: /^Typed translation/ }).click();
@@ -58,7 +57,8 @@ test('isolates categories and persists reverse typed results across a reload', a
   await expect(page.getByText('1.00 / 1 points', { exact: false })).toBeVisible();
   await mainNav(page, 'Progress');
   await expect(page.getByRole('heading', { name: 'French' })).toBeVisible();
-  await category(page, 'Subjects');
+  await page.getByText('Filter progress', { exact: true }).click();
+  await page.getByRole('combobox', { name: 'Subject or language' }).selectOption({ label: 'Management foundations' });
   await expect(page.getByRole('heading', { name: 'Management foundations' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'French' })).toHaveCount(0);
 });
@@ -273,8 +273,7 @@ test('restores vocabulary hints offline and keeps the advance button clear of th
     await page.getByRole('button', { name: 'Merge backup', exact: true }).click();
     await expect(page.getByText('Backup merged. Your existing local progress was preserved.')).toBeVisible();
     await mainNav(page, 'Study');
-    await category(page, 'Languages');
-    await page.getByRole('button', { name: 'Practice', exact: true }).click();
+      await page.getByRole('button', { name: 'Vocabulary practice', exact: true }).click();
     const heading = page.locator('.question-text');
     const hint = page.getByRole('button', { name: 'Get a hint' });
     const speaker = page.getByRole('button', { name: 'Pronounce term' });
@@ -616,9 +615,8 @@ test('uploads an HSK workbook before creating a learning set and preserves its l
   try {
   await page.goto(host.url);
   await mainNav(page, 'Library');
-  await category(page, 'Languages');
   await openLibraryAdd(page);
-  await page.getByRole('button', { name: 'New language' }).click();
+  await openNewGroup(page, 'Language');
   await page.getByLabel('Name', { exact: true }).fill('HSK6');
   await page.getByLabel('Target language tag').fill('zh-CN');
   await page.getByRole('button', { name: 'Save language' }).click();
@@ -643,7 +641,6 @@ test('uploads an HSK workbook before creating a learning set and preserves its l
   await expect(page.getByText('Imported 1 new items. Existing progress preserved.')).toBeVisible();
   await page.reload();
   await mainNav(page, 'Library');
-  await category(page, 'Languages');
   await openLearningSet(page, 'HSK6', 'Vocabulary');
   await page.getByText('View & export', { exact: true }).click();
   await page.getByText('学习', { exact: true }).click();
@@ -667,7 +664,6 @@ test('uploads an HSK workbook before creating a learning set and preserves its l
   if (browserName !== 'webkit') await context.setOffline(true);
   await page.reload();
   await mainNav(page, 'Library');
-  await category(page, 'Languages');
   await openLibraryImport(page);
   await expect(upload).toBeEnabled();
   await upload.setInputFiles('e2e/fixtures/hsk-synthetic.xlsx');
@@ -692,9 +688,9 @@ test('uploads an HSK workbook before creating a learning set and preserves its l
 test('keeps a 2500-card language library responsive and searches beyond the first batch', async ({ page }) => {
   test.setTimeout(90_000);
   await page.goto('/');
-  await mainNav(page, 'Library'); await category(page, 'Languages');
+  await mainNav(page, 'Library');
   await openLibraryAdd(page);
-  await page.getByRole('button', { name: 'New language' }).click();
+  await openNewGroup(page, 'Language');
   await page.getByLabel('Name', { exact: true }).fill('Synthetic HSK6');
   await page.getByLabel('Target language tag').fill('zh-CN');
   await page.getByRole('button', { name: 'Save language' }).click();

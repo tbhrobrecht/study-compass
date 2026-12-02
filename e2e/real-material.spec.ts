@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { openLibraryAdd, openLibraryImport, closeLibraryManagement } from './library-navigation';
+import { openNewGroup, openLibraryAdd, openLibraryImport, closeLibraryManagement } from './library-navigation';
 import { expect, test } from '@playwright/test';
 import { parseCsv } from '../src/domain/csv';
 import { contentKey } from '../src/domain/model';
@@ -22,7 +22,7 @@ if (csvPath) {
       await page.goto(host.url);
       await nav('Library');
       await openLibraryAdd(page);
-      await page.getByRole('button', { name: 'New subject', exact: true }).click();
+      await openNewGroup(page, 'Subject');
       await page.getByLabel('Name', { exact: true }).fill(subject);
       await page.getByRole('button', { name: 'Save subject' }).click();
       await page.getByRole('button', { name: 'New learning set', exact: true }).click();
@@ -65,6 +65,7 @@ if (csvPath) {
       await page.reload();
       await expect(page.locator('.question-text')).toHaveText(questionText);
       await expect(page.getByRole('button', { name: 'Next question' })).toBeVisible();
+      await page.getByRole('button', { name: 'Save & leave' }).click();
       await nav('Library');
       await openLibraryImport(page);
       await page.getByLabel('Destination learning set').selectOption({ label: `${subject} / ${subject} questions` });

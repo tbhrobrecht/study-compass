@@ -96,6 +96,7 @@ test('registration, explicit guest merge, two devices, offline replay, persisten
     const resumedAnswer = phone.getByRole('group', { name: 'Answer options' }).getByRole('button').first();
     await expect(resumedAnswer.locator('.grow')).toHaveText(answer);
     await expect(resumedAnswer).toHaveAttribute('aria-pressed', 'true');
+    await phone.getByRole('button', { name: 'Save & leave' }).click();
     await nav(phone,'Settings');await account(phone).getByRole('button',{name:'Sign out on this device'}).click();await expect(phone.getByRole('button',{name:'Try the example deck'})).toBeVisible();await expect(phone.getByLabel('Account sync status')).toHaveCount(0);
     const created=await admin.auth.admin.createUser({email:other,password,email_confirm:true});ids.push(created.data.user!.id);await login(phone,other,password);await nav(phone,'Study');await expect(phone.getByRole('button',{name:'Try the example deck'})).toBeVisible();
     await nav(page,'Settings');await page.screenshot({path:testInfo.outputPath('account-settings.png'),fullPage:true});
@@ -143,7 +144,6 @@ test('keeps sending vocabulary progress while the sync controls are hidden', asy
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByLabel('Account sync status')).toContainText('Up to date · 0 pending');
     await nav(page, 'Library');
-    await page.getByRole('button', { name: 'Languages', exact: true }).click();
     await page.getByRole('button', { name: 'Practice Basics' }).click();
     await expect(page.getByRole('button', { name: 'Sync now' })).toBeHidden();
     const wrong = await page.locator('.question-text').innerText() === 'Bonjour' ? 'Thank you' : 'Hello';

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openLibraryAdd, openLearningSet, closeLibraryManagement } from './library-navigation';
+import { openNewGroup, openLibraryAdd, openLearningSet, closeLibraryManagement } from './library-navigation';
 import { offlineHost } from './offline-host';
 
 async function example(page: Page, url = '/') {
@@ -40,6 +40,7 @@ test('quick practice persists selections, feedback and bookmarks through an offl
   await expect(page.locator('.feedback')).toBeVisible();
   await page.getByRole('button', { name: 'Next question' }).click();
   await expect(page.getByRole('button', { name: 'Check answer' })).toBeVisible();
+  await page.getByRole('button', { name: 'Save & leave' }).click();
   await nav(page, 'Progress');
   await expect(page.getByText('Total reviews', { exact: true }).locator('..').getByText('1', { exact: true })).toBeVisible();
   } finally { await host.close(); }
@@ -48,7 +49,7 @@ test('quick practice persists selections, feedback and bookmarks through an offl
 test('imports both legacy CSV types with validation, duplicates and export', async ({ page }) => {
   await page.goto('/'); await nav(page, 'Library');
   await openLibraryAdd(page);
-  await page.getByRole('button', { name: 'New subject', exact: true }).click();
+  await openNewGroup(page, 'Subject');
   await page.getByLabel('Name', { exact: true }).fill('Microeconomics');
   await page.getByRole('button', { name: 'Save subject' }).click();
   await page.getByRole('button', { name: 'New topic', exact: true }).click();
@@ -90,20 +91,26 @@ test('imports both legacy CSV types with validation, duplicates and export', asy
   await page.getByRole('button', { name: 'Practice Week 1', exact: true }).click();
   await expect(page.locator('.answer').first()).toContainText('True');
   await expect(page.locator('.answer').nth(1)).toContainText('False');
+  await page.getByRole('button', { name: 'Get a hint' }).click();
+  await expect(page.locator('.answer').nth(1)).toHaveAttribute('aria-disabled', 'true');
+  await page.locator('.answer').first().click();
+  await page.getByRole('button', { name: 'Check answer' }).click();
+  await expect(page.getByRole('heading', { name: 'Correct' })).toBeVisible();
+  await expect(page.getByText('100% credit', { exact: false })).toBeVisible();
 });
 
 test('flashcards repeat forgotten cards and record recall history', async ({ page }) => {
   await example(page); await page.getByRole('button', { name: /^Flashcards/ }).click();
   const term = await page.locator('.question-text').innerText();
-  await page.getByRole('button', { name: 'Reveal answer', exact: true }).click();
-  await expect(page.locator('.definition')).toBeVisible();
+  await page.locator('.flashcard-current .flashcard-lower').click();
+  await expect(page.locator('.flashcard-translation')).toBeVisible();
   await page.getByRole('button', { name: 'Again', exact: true }).click();
   for (let i = 0; i < 2; i++) {
-    await page.getByRole('button', { name: 'Reveal answer', exact: true }).click();
+    await page.locator('.flashcard-current .flashcard-lower').click();
     await page.getByRole('button', { name: 'Good', exact: true }).click();
   }
   await expect(page.locator('.question-text')).toHaveText(term);
-  await page.getByRole('button', { name: 'Reveal answer', exact: true }).click();
+  await page.locator('.flashcard-current .flashcard-lower').click();
   await page.getByRole('button', { name: 'Easy', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Session complete' })).toBeVisible();
   await expect(page.getByText('3.00 / 4 points', { exact: false })).toBeVisible();
