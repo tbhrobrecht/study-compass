@@ -46,10 +46,10 @@ test('reopens the exact saved set and keeps categories scoped across reloads', a
   await expect(page.getByRole('heading', { name: 'La gare' })).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
 
-  await saved.getByRole('button', { name: 'All saved sessions (2)' }).click();
-  const greetings = page.locator('.history-row').filter({ hasText: 'French / Greetings' });
+  await saved.getByText('Other saved sessions (1)', { exact: true }).click();
+  const greetings = saved.getByRole('button', { name: /French \/ Greetings/ });
   await expect(greetings).toContainText('Flashcards · Reference → Target · 2 of 2');
-  await greetings.getByRole('button', { name: 'Resume', exact: true }).click();
+  await greetings.click();
   const prompt = page.getByRole('heading', { name: 'Thank you', exact: true });
   await expect(prompt).toBeVisible();
   await expect(page.locator('.flashcard-translation')).toHaveText('Merci');
@@ -58,10 +58,31 @@ test('reopens the exact saved set and keeps categories scoped across reloads', a
   await expect(page.getByRole('button', { name: 'Hide translation' })).toBeVisible();
   await expect(page.getByText('2 of 2', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Progress', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Study', exact: true })).toBeVisible();
   await page.reload();
   await expect(category(page, 'Languages')).toHaveAttribute('aria-pressed', 'true');
   await expect(saved).toContainText('French / Travel');
+});
+
+test('Progress shows matching language and learning-set summaries without session history', async ({ page }) => {
+  await restoreSessions(page);
+  await category(page, 'Languages').click();
+  await nav(page, 'Progress').click();
+
+  const languages = page.getByRole('region', { name: 'By language' });
+  const sets = page.getByRole('region', { name: 'By learning set' });
+  const french = languages.getByRole('listitem').filter({ hasText: 'French' });
+  const greetings = sets.getByRole('listitem').filter({ hasText: 'Greetings' });
+  await expect(french.getByRole('heading')).toHaveText('French');
+  await expect(french).toContainText('0 of 3 reviewed · — average credit');
+  await expect(greetings.getByRole('heading')).toHaveText('Greetings');
+  await expect(greetings).toContainText('0 of 2 reviewed · — average credit');
+  await expect(page.getByRole('heading', { name: /Saved sessions|Recent review history/ })).toHaveCount(0);
+
+  await page.getByText('Filter progress', { exact: true }).click();
+  await page.getByRole('combobox', { name: 'Learning set', exact: true }).selectOption({ label: 'Greetings' });
+  await expect(sets.getByRole('listitem')).toHaveCount(1);
+  await expect(french.locator('p')).toHaveText(await greetings.locator('p').allTextContents());
 });
 
 test('accepts horizontal category swipes and ignores vertical, edge and control gestures', async ({ page }) => {

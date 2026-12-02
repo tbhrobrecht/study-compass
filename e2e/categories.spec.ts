@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openLibraryAdd, openLibraryImport, openLearningSet, closeLibraryManagement } from './library-navigation';
 import { readFile } from 'node:fs/promises';
 import { createBackup } from '../src/domain/backup';
 import { parseCsv } from '../src/domain/csv';
@@ -14,6 +15,7 @@ const flashcardLowerArea = (page: Page) => page.locator('.flashcard-current .fla
 async function addLanguage(page: Page) {
   await mainNav(page, 'Library');
   await category(page, 'Languages');
+  await openLibraryAdd(page);
   await page.getByRole('button', { name: 'New language' }).click();
   await page.getByLabel('Name', { exact: true }).fill('French');
   await page.getByLabel('Target language tag').fill('fr-FR');
@@ -25,11 +27,14 @@ async function addLanguage(page: Page) {
   await page.getByLabel('Name', { exact: true }).fill('Greetings');
   await page.getByRole('combobox', { name: 'Topic', exact: true }).selectOption({ label: 'Travel' });
   await page.getByRole('button', { name: 'Save learning set' }).click();
-  await page.getByRole('button', { name: 'Add material to Greetings' }).click();
+  await closeLibraryManagement(page);
+  await openLearningSet(page, 'French', 'Greetings');
+  await page.getByRole('button', { name: 'Add material', exact: true }).click();
   await page.getByLabel('Target text').fill('Bonjour');
   await page.getByLabel('Translation', { exact: true }).fill('Hello');
   await page.getByRole('button', { name: 'Save item' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Saved to your learning set.' })).toBeVisible();
+  await closeLibraryManagement(page, 'French');
 }
 
 test('isolates categories and persists reverse typed results across a reload', async ({ page }) => {
@@ -149,6 +154,7 @@ test('language flashcards stay usable without browser speech or recall ratings',
 test('places the reading above the divider and labels imported flashcard details below it', async ({ page }) => {
   await page.goto('/');
   await addLanguage(page);
+  await openLibraryImport(page);
   const upload = page.getByLabel('Choose Excel or CSV file');
   await expect(upload).toBeEnabled();
   await upload.setInputFiles({ name: 'reading.csv', mimeType: 'text/csv', buffer: Buffer.from(
@@ -157,6 +163,7 @@ test('places the reading above the divider and labels imported flashcard details
   ) });
   await page.getByRole('button', { name: 'Import 1 new items' }).click();
   await expect(page.getByText('Imported 1 new items. Existing progress preserved.')).toBeVisible();
+  await closeLibraryManagement(page);
   await page.getByRole('button', { name: 'Flashcards for Greetings' }).click();
   await page.getByRole('button', { name: 'All flashcards', exact: true }).click();
   await page.getByRole('button', { name: 'Open Ensemble' }).click();
@@ -174,12 +181,14 @@ test('places the reading above the divider and labels imported flashcard details
 
 async function fillFrenchSet(page: Page) {
   await addLanguage(page);
+  await openLibraryImport(page);
   const upload = page.getByLabel('Choose Excel or CSV file');
   await expect(upload).toBeEnabled();
   await upload.setInputFiles({ name: 'french.csv', mimeType: 'text/csv',
     buffer: Buffer.from('term,definition\nMerci,Thank you\nOui,Yes\nNon,No\n') });
   await page.getByRole('button', { name: 'Import 3 new items' }).click();
   await expect(page.getByText('Imported 3 new items. Existing progress preserved.')).toBeVisible();
+  await closeLibraryManagement(page);
 }
 
 test('saves vocabulary guesses and option order, then prioritises the missed term', async ({ page }) => {
@@ -534,7 +543,7 @@ test('preserves overview filters and the saved review position without scoring',
   await page.screenshot({ path: test.info().outputPath('vocabulary-flashcard-mobile.png'), fullPage: true });
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await mainNav(page, 'Progress');
-  await expect(page.getByText('Your first review will appear here.')).toBeVisible();
+  await expect(page.getByText('Total reviews', { exact: true }).locator('..').getByText('0', { exact: true })).toBeVisible();
 });
 
 test('fills the study screen and scrolls long content within the flashcard', async ({ page, browserName }) => {
@@ -542,12 +551,14 @@ test('fills the study screen and scrolls long content within the flashcard', asy
   await addLanguage(page);
   const longTerm = 'Une expression très longue '.repeat(20).trim();
   const longDefinition = 'A lengthy explanation with enough text to require scrolling. '.repeat(55).trim();
+  await openLibraryImport(page);
   const upload = page.getByLabel('Choose Excel or CSV file');
   await expect(upload).toBeEnabled();
   await upload.setInputFiles({ name: 'long-card.csv', mimeType: 'text/csv',
     buffer: Buffer.from(`term,definition,Level,Example Sentence\n${longTerm},${longDefinition},${longDefinition},Last example sentence\n`) });
   await page.getByRole('button', { name: 'Import 1 new items' }).click();
   await expect(page.getByText('Imported 1 new items. Existing progress preserved.')).toBeVisible();
+  await closeLibraryManagement(page);
   await page.setViewportSize({ width: 393, height: 852 });
   await page.getByRole('button', { name: 'Flashcards for Greetings' }).click();
   const paper = page.locator('.flashcard-current');
@@ -600,15 +611,18 @@ test('fills the study screen and scrolls long content within the flashcard', asy
 });
 
 test('uploads an HSK workbook before creating a learning set and preserves its language columns', async ({ page, context, browserName }) => {
+  test.setTimeout(90_000);
   const host = await offlineHost();
   try {
   await page.goto(host.url);
   await mainNav(page, 'Library');
   await category(page, 'Languages');
+  await openLibraryAdd(page);
   await page.getByRole('button', { name: 'New language' }).click();
   await page.getByLabel('Name', { exact: true }).fill('HSK6');
   await page.getByLabel('Target language tag').fill('zh-CN');
   await page.getByRole('button', { name: 'Save language' }).click();
+  await page.getByRole('button', { name: 'Import file', exact: true }).click();
   const upload = page.getByLabel('Choose Excel or CSV file');
   await expect(upload).toBeEnabled();
   const picker = page.waitForEvent('filechooser');
@@ -620,7 +634,7 @@ test('uploads an HSK workbook before creating a learning set and preserves its l
   await expect(page.getByText('xué xí', { exact: true })).toBeVisible();
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.screenshot({ path: test.info().outputPath('hsk-import-empty.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Create learning set for HSK6' }).click();
+  await page.getByRole('button', { name: 'Create learning set', exact: true }).click();
   await expect(page.getByLabel('Name', { exact: true })).toBeFocused();
   await page.getByLabel('Name', { exact: true }).fill('Vocabulary');
   await page.getByRole('button', { name: 'Save learning set' }).click();
@@ -630,6 +644,7 @@ test('uploads an HSK workbook before creating a learning set and preserves its l
   await page.reload();
   await mainNav(page, 'Library');
   await category(page, 'Languages');
+  await openLearningSet(page, 'HSK6', 'Vocabulary');
   await page.getByText('View & export', { exact: true }).click();
   await page.getByText('学习', { exact: true }).click();
   await expect(page.getByText('我学习中文。', { exact: true })).toBeVisible();
@@ -638,6 +653,8 @@ test('uploads an HSK workbook before creating a learning set and preserves its l
   const download = await downloadEvent;
   const exported = parseCsv(await readFile((await download.path())!, 'utf8'));
   expect(exported.rows[0]).toMatchObject({ term: '学习', definition: 'To study', metadata: { 'no.': '1', level: '6', 'mastered ☐': 'true', pinyin: 'xué xí' } });
+  await closeLibraryManagement(page, 'HSK6');
+  await openLibraryImport(page);
   // A corrupt workbook clears the previous preview and leaves storage untouched.
   await expect(upload).toBeEnabled();
   await upload.setInputFiles({ name: 'invalid.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('invalid') });
@@ -651,10 +668,12 @@ test('uploads an HSK workbook before creating a learning set and preserves its l
   await page.reload();
   await mainNav(page, 'Library');
   await category(page, 'Languages');
+  await openLibraryImport(page);
   await expect(upload).toBeEnabled();
   await upload.setInputFiles('e2e/fixtures/hsk-synthetic.xlsx');
   await page.getByRole('combobox', { name: 'Worksheet', exact: true }).selectOption({ label: 'Vocabulary' });
   await expect(page.getByText('1 rows · 0 new · 1 duplicates skipped')).toBeVisible();
+  await closeLibraryManagement(page);
   await mainNav(page, 'Study');
   await page.getByLabel('Translation direction').selectOption('reference-first');
   await page.getByRole('button', { name: /^Flashcards/ }).click();
@@ -674,18 +693,22 @@ test('keeps a 2500-card language library responsive and searches beyond the firs
   test.setTimeout(90_000);
   await page.goto('/');
   await mainNav(page, 'Library'); await category(page, 'Languages');
+  await openLibraryAdd(page);
   await page.getByRole('button', { name: 'New language' }).click();
   await page.getByLabel('Name', { exact: true }).fill('Synthetic HSK6');
   await page.getByLabel('Target language tag').fill('zh-CN');
   await page.getByRole('button', { name: 'Save language' }).click();
-  await page.getByRole('button', { name: 'Create learning set for Synthetic HSK6' }).click();
+  await page.getByRole('button', { name: 'New learning set', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Vocabulary');
   await page.getByRole('button', { name: 'Save learning set' }).click();
+  await page.getByRole('button', { name: 'Import file', exact: true }).click();
   const upload = page.getByLabel('Choose Excel or CSV file'); await expect(upload).toBeEnabled();
   const csv = 'Word,English Translation,Pinyin\n' + Array.from({ length: 2500 }, (_, index) => `词语 ${index + 1},Synthetic meaning ${index + 1},cí yǔ`).join('\n');
   await upload.setInputFiles({ name: 'synthetic-hsk.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
   await page.getByRole('button', { name: 'Import 2500 new items' }).click();
   await expect(page.getByText('Imported 2500 new items. Existing progress preserved.')).toBeVisible({ timeout: 60_000 });
+  await closeLibraryManagement(page);
+  await openLearningSet(page, 'Synthetic HSK6', 'Vocabulary');
   await expect(page.locator('.item-detail')).toHaveCount(0);
   await page.getByText('View & export', { exact: true }).click();
   await expect(page.locator('.item-detail')).toHaveCount(50);
@@ -697,5 +720,6 @@ test('keeps a 2500-card language library responsive and searches beyond the firs
   await expect(page.getByText('Synthetic meaning 2500', { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 320, height: 844 });
   expect(await page.locator('.shell').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await page.getByRole('dialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('hsk-large-library.png'), fullPage: true });
 });

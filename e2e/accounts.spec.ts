@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { openLearningSet, closeLibraryManagement } from './library-navigation';
 import { createClient } from '@supabase/supabase-js';
 import { expect, test, type Page } from '@playwright/test';
 import { assertLocalAccountBuild } from '../tests/support/build-target';
@@ -86,9 +87,10 @@ test('registration, explicit guest merge, two devices, offline replay, persisten
     await nav(phone, 'Progress');
     await phone.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(phone.getByText('Total reviews', { exact: true }).locator('..')).toContainText('1');
-    const saved = phone.getByRole('region', { name: 'Saved sessions & results' });
+    await nav(phone, 'Study');
+    const saved = phone.getByRole('region', { name: 'Saved study' });
     await expect(saved.getByText('Management foundations / A first look')).toBeVisible();
-    await saved.getByRole('button', { name: 'Resume', exact: true }).click();
+    await saved.getByRole('button', { name: /Resume/ }).click();
     await expect(phone.locator('.question-text')).toHaveText(question);
     await expect(phone.locator('.feedback')).toBeVisible();
     const resumedAnswer = phone.getByRole('group', { name: 'Answer options' }).getByRole('button').first();
@@ -193,9 +195,16 @@ test.describe('full-size account restore',()=>{
       // Native IndexedDB persistence is slower in Windows WebKit. Require
       // actual completion and material counts, not the initial idle snapshot.
       await expect(page.getByLabel('Account sync status')).toContainText('Up to date · 0 pending',{timeout:90000});
-      await nav(page,'Library');await expect(page.getByText(/^336 questions/).first()).toBeVisible();
+      await nav(page, 'Library');
+      await openLearningSet(page, 'Accounting', 'Assets');
+      await page.getByText('View & export', { exact: true }).click();
+      await expect(page.getByText('Showing 50 of 336 matching items')).toBeVisible();
       const phone=await second.newPage();await phone.goto('/');await login(phone,email,password);await nav(phone,'Library');
-      await expect(phone.getByText(/^336 questions/).first()).toBeVisible({timeout:90000});
+      await expect(phone.getByRole('button', { name: 'Practice Assets' })).toBeEnabled({ timeout: 90_000 });
+      await openLearningSet(phone, 'Accounting', 'Assets');
+      await phone.getByText('View & export', { exact: true }).click();
+      await expect(phone.getByText('Showing 50 of 336 matching items')).toBeVisible({ timeout: 90_000 });
+      await closeLibraryManagement(phone, 'Accounting');
       await nav(phone, 'Settings');
       await expect(syncStatus(phone)).toContainText('Up to date · 0 pending', { timeout: 30_000 });
     }finally{try{await second.close();}finally{expect((await admin.auth.admin.deleteUser(id)).error).toBeNull();}}

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { exportCsv } from '../domain/csv';
 import { prompt, type Deck, type Item } from '../domain/model';
 import type { Device } from '../ports/device';
-import type { Run } from './Library';
+import type { Run } from './LibraryManagement';
 import { VocabularyDetails } from './VocabularyDetails';
 
 export function DeckDetails({ deck, items, device, run }: { deck: Deck; items: Item[]; device: Device; run: Run }) {
