@@ -27,6 +27,7 @@ export const ExerciseSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('translation-cards'), direction: DirectionSchema }),
   z.object({ type: z.literal('typed-translation'), direction: DirectionSchema }),
   z.object({ type: z.literal('vocabulary-practice'), direction: z.literal('target-first') }),
+  z.object({ type: z.literal('matching'), direction: z.literal('target-first') }),
   z.object({ type: z.literal('flashcard-review'), direction: DirectionSchema }),
 ]);
 export type Exercise = z.infer<typeof ExerciseSchema>;
@@ -71,6 +72,14 @@ export const SessionSchema = z.object({
   choiceHints: z.array(AnswerId).max(3).optional(),
   vocabularyOptions: z.array(Id).min(1).max(4).optional(),
   vocabularyHints: z.object({ example: z.string().min(1).max(vocabularyExampleLimit).optional(), eliminated: z.array(AnswerId).max(3) }).optional(),
+  matching: z.object({
+    definitions: z.array(Id).min(2).max(8),
+    moves: z.array(z.object({ term: Id, definition: Id, first: z.enum(['term', 'definition']) })).max(64),
+    elapsedMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    difficulty: z.number().int().min(0).max(3),
+    reading: z.enum(['short', 'long']),
+    interrupted: z.boolean(),
+  }).optional(),
   revealed: z.boolean(), answered: z.boolean(), policy: Policy, filter: FilterSchema,
   startedAt: Timestamp, questionStartedAt: Timestamp, updatedAt: Timestamp, deadline: Timestamp.nullable(),
   revision: z.number().int().nonnegative(),

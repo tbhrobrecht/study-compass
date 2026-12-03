@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { IonIcon } from '@ionic/react';
-import { arrowBackOutline, bookOutline, chevronForwardOutline, createOutline, documentTextOutline, flashOutline, languageOutline, layersOutline } from 'ionicons/icons';
+import { arrowBackOutline, bookOutline, chevronForwardOutline, createOutline, documentTextOutline, flashOutline, languageOutline, layersOutline, gridOutline } from 'ionicons/icons';
 import { z } from 'zod';
+import { matchingAvailable } from '../domain/matching';
 import { categoryOf } from '../domain/categories';
 import type { ExerciseId } from '../domain/exercises';
 import type { Mastery } from '../domain/mastery';
@@ -86,6 +87,9 @@ export function StudySetPage({ deck, group, library, mastery, now, profile, view
   const cards = language ? 'flashcard-review' : 'cards';
   const flashcards = matching(cards);
   const items = library.items.filter(item => item.deckId === deck.id);
+  const canMatch = matchingAvailable(selectExerciseItems(library, filter, category, 'matching'), items);
+  const savedMatch = library.sessions.some(session => session.matching && session.status === 'active'
+    && session.filter.deckId === deck.id && session.filter.target === options.target);
   const hasQuestions = items.some(item => item.kind === 'mcq');
   const hasCards = items.some(item => item.kind === 'card');
   const begin = (mode: ExerciseId) => onBegin(mode, options);
@@ -116,11 +120,12 @@ export function StudySetPage({ deck, group, library, mastery, now, profile, view
       {vocabulary && <StudyRow label="Vocabulary" icon={languageOutline} disabled={busy} onClick={() => begin('vocabulary-practice')} />}
       {!!questions && <StudyRow label="Authored questions" icon={flashOutline} disabled={busy} onClick={() => begin('quick')} />}
     </div> : <>
-      {(vocabulary || questions > 0 || flashcards > 0) ? <div className="study-rows" role="group" aria-label="Study modes">
+      {(vocabulary || questions > 0 || flashcards > 0 || savedMatch) ? <div className="study-rows" role="group" aria-label="Study modes">
         {(vocabulary || questions > 0) && <StudyRow label="Practice" icon={flashOutline} disabled={busy}
           onClick={() => vocabulary && questions ? onView('study-practice') : begin(vocabulary ? 'vocabulary-practice' : 'quick')} />}
         {!!flashcards && <StudyRow label="Flashcards" icon={layersOutline} disabled={busy} onClick={() => begin(cards)} />}
         {language && !!matching('typed-translation') && <StudyRow label="Typed translation" icon={createOutline} disabled={busy} onClick={() => begin('typed-translation')} />}
+        {(canMatch || savedMatch) && <StudyRow label="Matching" icon={gridOutline} disabled={busy} onClick={() => begin('matching')} />}
         {!!questions && <StudyRow label="Mock exam" icon={documentTextOutline} disabled={busy} onClick={() => onView('exam')} />}
       </div> : <p className="meta">{options.target === 'all' ? 'No study material yet.' : 'No material matches this focus.'}</p>}
       {(hasCards || hasQuestions) && <details className="study-options">

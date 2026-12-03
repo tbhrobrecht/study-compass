@@ -2,13 +2,16 @@ import { type Attempt, type Exercise, type Category, type Filter, type Item, typ
 import { optionOrder, shuffled } from './assessment';
 import { groupsIn } from './categories';
 import { exercises, exerciseFor, type ExerciseId } from './exercises';
+import { matchingAccuracy } from './matching';
 import { learning } from './learning-config';
 import { insertRetry, practiceOrder as orderPractice } from './adaptive-practice';
 import type { Mastery } from './mastery';
 import { scoredAttempts } from './vocabulary-practice';
 
-export function latestAttempts(attempts: readonly Attempt[]): Map<string, Attempt> {
-  const latest = new Map<string, Attempt>();
+type Review = Pick<Attempt, 'itemId' | 'at' | 'perfect' | 'score'>;
+
+export function latestAttempts<T extends Review>(attempts: readonly T[]): Map<string, T> {
+  const latest = new Map<string, T>();
   for (const a of attempts) if (!latest.has(a.itemId) || latest.get(a.itemId)!.at <= a.at) latest.set(a.itemId, a);
   return latest;
 }
@@ -16,9 +19,21 @@ export function selectItems(library: Library, filter: Filter, kind?: Item['kind'
   const groups = filter.category ? new Set(groupsIn(library, filter.category).map(group => group.id)) : undefined;
   const decks = new Set(library.decks.filter(d => (!groups || groups.has(d.subjectId)) && (!filter.subjectId || d.subjectId === filter.subjectId) && (!filter.lectureId || d.lectureId === filter.lectureId) && (!filter.deckId || d.id === filter.deckId)).map(d => d.id));
   const latest = filter.target === 'incorrect' ? latestAttempts(scoredAttempts(library.attempts)) : new Map();
+  const matchingLatest = new Map<string, { at: string; perfect: boolean }>();
+  if (filter.target === 'incorrect') for (const event of library.learning_events) {
+    if (event.kind !== 'recall' || event.matchingChoices === undefined
+      || (event.correct && (event.ordinal > 1 || event.matchingChoices < 3))
+      || (matchingLatest.get(event.itemId)?.at ?? '') > event.at) continue;
+    matchingLatest.set(event.itemId, { at: event.at, perfect: event.correct });
+  }
+  const needsReview = (id: string) => {
+    const attempt = latest.get(id);
+    const match = matchingLatest.get(id);
+    return (match && (!attempt || match.at > attempt.at) ? match : attempt)?.perfect === false;
+  };
   const bookmarked = new Set(library.bookmarks.map(b => b.id));
   return library.items.filter(i => decks.has(i.deckId) && (!kind || i.kind === kind) &&
-    (filter.target !== 'incorrect' || (latest.has(i.id) && !latest.get(i.id)!.perfect)) &&
+    (filter.target !== 'incorrect' || needsReview(i.id)) &&
     (filter.target !== 'bookmarked' || bookmarked.has(i.id)));
 }
 export function selectExerciseItems(library: Library, filter: Filter, category: Category | undefined, exercise: ExerciseId): Item[] {
@@ -26,7 +41,7 @@ export function selectExerciseItems(library: Library, filter: Filter, category: 
   const scopedCategory = category ?? (definition.categories.length === 1 ? definition.categories[0] : undefined);
   if (scopedCategory && !definition.categories.includes(scopedCategory)) return [];
   const source = exercise === 'vocabulary-practice' && filter.target === 'incorrect'
-    ? { ...library, attempts: library.attempts.filter(a => a.vocabulary) } : library;
+    ? { ...library, attempts: library.attempts.filter(a => a.vocabulary), learning_events: [] } : library;
   return selectItems(source, { ...filter, category: scopedCategory }, definition.itemKind);
 }
 
@@ -72,12 +87,26 @@ export function nextQuestion(session: Session, items: readonly Item[], now: stri
   delete next.typedHints;
   return next;
 }
-export function statistics(items: readonly Item[], attempts: readonly Attempt[]) {
+export function matchingReviews(sessions: readonly Session[]): Review[] {
+  return sessions.flatMap(session => {
+    if (!session.matching || session.status !== 'complete') return [];
+    const { missed } = matchingAccuracy(session);
+    return session.queue.map(itemId => ({
+      itemId, at: session.updatedAt, perfect: !missed.has(itemId), score: Number(!missed.has(itemId)),
+    }));
+  });
+}
+
+export function reviewStatistics(items: readonly Item[], reviews: readonly Review[]) {
   const ids = new Set(items.map(i => i.id));
-  const relevant = scoredAttempts(attempts.filter(a => ids.has(a.itemId)));
+  const relevant = reviews.filter(review => ids.has(review.itemId));
   const latest = latestAttempts(relevant);
   return { total: items.length, reviewed: latest.size, attempts: relevant.length,
     accuracy: relevant.length ? relevant.filter(a => a.perfect).length / relevant.length : null,
     average: relevant.length ? relevant.reduce((sum, a) => sum + a.score, 0) / relevant.length : null,
     incorrect: [...latest.values()].filter(a => !a.perfect).length };
+}
+
+export function statistics(items: readonly Item[], attempts: readonly Attempt[]) {
+  return reviewStatistics(items, scoredAttempts(attempts));
 }

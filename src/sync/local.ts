@@ -1,3 +1,4 @@
+import { remapMatching } from '../domain/matching';
 import { type Library, type Item, type Session, contentKey } from '../domain/model';
 import { validateLibrary } from '../domain/backup';
 import { canonical, equal, initialSyncState, keyOf, tables, type CloudRecord, type Operation, type RecordData, type SyncConflict, type UploadResult } from '../domain/sync';
@@ -67,6 +68,7 @@ export class SyncLocal {
       if (collision && await this.db.syncVersions.get(keyOf('sessions', session.id))) throw new Error('Export a backup before resolving a material collision used in synced sessions.');
       const next = { ...session, queue: session.queue.map(resolveItem), revision: session.revision + 1 };
       if (session.vocabularyOptions) next.vocabularyOptions = session.vocabularyOptions.map(resolveItem);
+      if (session.matching) next.matching = remapMatching(session.matching, resolveItem);
       await this.db.sessions.put(next);
       await this.storage.queue('sessions', [session.id]);
     }

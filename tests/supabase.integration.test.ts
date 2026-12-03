@@ -9,6 +9,7 @@ import { SyncCoordinator } from '../src/sync/coordinator';
 import { normaliseRecord, tables, type Operation } from '../src/domain/sync';
 import { fixture, now } from './fixtures';
 import type { LearningEvent } from '../src/domain/learning-events';
+import { createMatchingRound, matchingMove } from '../src/domain/matching';
 import { projectMastery } from '../src/domain/mastery';
 import { startSession } from '../src/domain/study';
 import { defaultFilter, emptyLibrary, type Card } from '../src/domain/model';
@@ -195,6 +196,44 @@ describe.skipIf(process.env.STUDYCOMPASS_SUPABASE_TEST !== '1')('real local Supa
     expect((await a.rpc('study_sync_push', { p_operations: [op('sessions', invalid.id, invalid)] })).error?.message).toMatch(/invalid vocabulary hints/i);
     const passive = { ...right.attempt, id: 'review-passive', sessionId: flashcards.id };
     expect((await a.rpc('study_sync_push', { p_operations: [op('attempts', passive.id, passive)] })).error?.message).toMatch(/unexpected vocabulary attempt/i);
+  });
+  it('round-trips Matching evidence and board state while legacy clients retain a usable feed', async () => {
+    const subject = { id: 'matching-subject', name: 'Matching' };
+    const deck = { id: 'matching-deck', subjectId: subject.id, lectureId: null, name: 'Pairs', createdAt: now };
+    const cards: Card[] = ['a', 'b', 'c', 'd'].map(letter => ({
+      id: `matching-card-${letter}`, deckId: deck.id, createdAt: now, kind: 'card',
+      term: `Term ${letter}`, definition: `Definition ${letter}`, formula: '', metadata: {},
+    }));
+    const filter = { ...defaultFilter, category: 'subjects' as const, deckId: deck.id };
+    const initial = startSession('cards', cards, filter, 'all-or-nothing', 'matching-session', now, 4, 0,
+      { type: 'matching', direction: 'target-first' });
+    initial.matching = createMatchingRound(initial.queue, cards, new Map());
+    const before = await a.rpc('study_sync_pull', { p_after: 0, p_limit: 500, p_learning: true });
+    const checkpoint = before.data.at(-1)?.seq ?? '0';
+    const incorrect = matchingMove(initial, { id: cards[0].id, side: 'term' }, { id: cards[1].id, side: 'definition' }, 1000, now, () => crypto.randomUUID())!;
+    const reverse = matchingMove(incorrect.next, { id: cards[0].id, side: 'definition' }, { id: cards[1].id, side: 'term' }, 2000, now, () => crypto.randomUUID())!;
+    const { next, events } = matchingMove(reverse.next, { id: cards[2].id, side: 'definition' }, { id: cards[2].id, side: 'term' }, 3200, now, () => crypto.randomUUID())!;
+    const inserted = await a.rpc('study_sync_push', { p_operations: [
+      op('subjects', subject.id, subject), op('decks', deck.id, deck), ...cards.map(card => op('items', card.id, card)),
+      op('sessions', next.id, next), ...[...incorrect.events, ...reverse.events, ...events].map(event => op('learning_events', event.id, event)),
+      op('subjects', 'after-matching', { id: 'after-matching', name: 'Later record' }),
+    ] });
+    expect(inserted.error?.message).toBeUndefined();
+    const legacy = await a.rpc('study_sync_pull', { p_after: checkpoint, p_limit: 7, p_learning: true });
+    expect(legacy.error).toBeNull();
+    expect(legacy.data.at(-1)?.id).toBe('after-matching');
+    expect(legacy.data.every((row: { entity: string }) => row.entity !== 'sessions' && row.entity !== 'learning_events')).toBe(true);
+    const current = await a.rpc('study_sync_pull', { p_after: checkpoint, p_limit: 100, p_learning: true, p_matching: true });
+    expect(current.error).toBeNull();
+    expect(current.data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: next.id, data: normaliseRecord('sessions', next) }),
+      expect.objectContaining({ id: events[0].id, data: events[0] }),
+    ]));
+    expect((await b.rpc('study_sync_pull', { p_after: checkpoint, p_limit: 100, p_learning: true, p_matching: true })).data).toEqual([]);
+    const badRound = { ...next, id: 'invalid-matching', matching: { ...next.matching, definitions: next.queue.map(() => cards[0].id) } };
+    expect((await a.rpc('study_sync_push', { p_operations: [op('sessions', badRound.id, badRound)] })).error?.message).toMatch(/invalid matching board/i);
+    const badEvidence = { ...events[0], id: crypto.randomUUID(), matchingChoices: 9 };
+    expect((await a.rpc('study_sync_push', { p_operations: [op('learning_events', badEvidence.id, badEvidence)] })).error?.message).toMatch(/invalid matching evidence/i);
   });
   it('uploads 2500 synthetic language cards and restores their metadata on a fresh device', async () => {
     const bulkEmail = `hsk-bulk-${email}`;

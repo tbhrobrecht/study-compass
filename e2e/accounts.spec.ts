@@ -276,3 +276,58 @@ test.describe('full-size account restore',()=>{
     }finally{try{await second.close();}finally{expect((await admin.auth.admin.deleteUser(id)).error).toBeNull();}}
   });
 });
+
+test('resumes an offline Matching round and its results on a second device', async ({ page, context, browser }) => {
+  test.setTimeout(120_000);
+  const { admin } = await localBackend(page);
+  const suffix = crypto.randomUUID();
+  const email = `matching-${suffix}@example.test`;
+  const password = `Test-${suffix}-Aa1!`;
+  const created = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+  expect(created.error).toBeNull();
+  const id = created.data.user!.id;
+  const second = await browser.newContext({ baseURL: 'http://127.0.0.1:4173', viewport: page.viewportSize() });
+  try {
+    await page.goto('/');
+    await login(page, email, password);
+    await loadExampleDeck(page);
+    await nav(page, 'Settings');
+    await expect(syncStatus(page)).toContainText('Up to date · 0 pending', { timeout: 30_000 });
+    await openStudyGroup(page, 'Management foundations');
+    await context.setOffline(true);
+    await studyMode(page, 'Matching').click();
+    const board = page.locator('.matching-board');
+    const order = await board.locator('button').allTextContents();
+    await board.getByRole('button', { name: 'Opportunity cost', exact: true }).click();
+    await board.getByRole('button', { name: /best alternative forgone/ }).click();
+    await expect(board.getByRole('button', { name: 'Opportunity cost, matched' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Save and leave Matching' }).click();
+    await context.setOffline(false);
+    await nav(page, 'Settings');
+    await expect(syncStatus(page)).toContainText('Up to date · 0 pending', { timeout: 30_000 });
+
+    const phone = await second.newPage();
+    await phone.goto('/');
+    await login(phone, email, password);
+    await nav(phone, 'Study');
+    await phone.getByRole('button', { name: /Resume.*Matching/ }).click();
+    const phoneBoard = phone.locator('.matching-board');
+    expect(await phoneBoard.locator('button').allTextContents()).toEqual(order);
+    await expect(phoneBoard.getByRole('button', { name: 'Opportunity cost, matched' })).toBeDisabled();
+    await phoneBoard.getByRole('button', { name: /after variable costs/ }).click();
+    await phoneBoard.getByRole('button', { name: 'Contribution margin', exact: true }).click();
+    await expect(phoneBoard.getByRole('button', { name: 'Contribution margin, matched' })).toBeDisabled();
+    await phoneBoard.getByRole('button', { name: /Average inventory equals/ }).click();
+    await phoneBoard.getByRole('button', { name: 'Little’s Law', exact: true }).click();
+    await expect(phone.getByRole('heading', { name: 'Round complete' })).toBeVisible();
+    await phone.getByRole('button', { name: 'Leave Matching' }).click();
+    await nav(phone, 'Settings');
+    await expect(syncStatus(phone)).toContainText('Up to date · 0 pending', { timeout: 30_000 });
+    const result = await admin.from('study_sessions').select('data').eq('owner_id', id);
+    expect(result.error).toBeNull();
+    expect(result.data?.[0].data).toMatchObject({ status: 'complete', matching: { interrupted: true } });
+  } finally {
+    await second.close();
+    expect((await admin.auth.admin.deleteUser(id)).error).toBeNull();
+  }
+});

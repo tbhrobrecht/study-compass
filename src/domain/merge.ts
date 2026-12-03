@@ -1,3 +1,4 @@
+import { remapMatching } from './matching';
 import { contentKey, type Library } from './model';
 import { checkGroupCategories, validateLibrary } from './backup';
 import { equal, keyOf, tables, normaliseRecord, type Entity, type RecordData } from './sync';
@@ -35,6 +36,7 @@ export function mergeLibraries(current: Library, source: Library, choices: Merge
   for (const session of incoming.sessions) {
     session.queue = session.queue.map(resolveItem);
     if (session.vocabularyOptions) session.vocabularyOptions = session.vocabularyOptions.map(resolveItem);
+    if (session.matching) session.matching = remapMatching(session.matching, resolveItem);
   }
   for (const attempt of incoming.attempts) {
     attempt.itemId = resolveItem(attempt.itemId);

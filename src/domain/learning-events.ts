@@ -17,9 +17,12 @@ export const LearningEventSchema = z.discriminatedUnion('kind', [
     ordinal: z.number().int().min(1).max(4),
     hints: z.number().int().min(0).max(4),
     choices: z.union([z.literal(0), z.literal(2), z.literal(3), z.literal(4)]),
+    matchingChoices: z.number().int().min(1).max(8).optional(),
     selfRating: z.enum(['again', 'hard', 'good', 'easy']).nullable(),
   }),
-]);
+]).refine(event => event.kind !== 'recall' || event.matchingChoices === undefined
+  || (event.choices === 0 && event.hints === 0 && event.elapsedMs === 0
+    && event.selfRating === null && event.ordinal <= 2), 'Invalid matching evidence.');
 export type LearningEvent = z.infer<typeof LearningEventSchema>;
 export const encounterFor = (session: Session) => JSON.stringify([session.id, session.index, session.questionStartedAt]);
 
@@ -35,7 +38,7 @@ export function recallEvent(session: Session, attempt: Attempt, choices: 0 | 2 |
 }
 
 export function sessionLearningEvents(previous: Session | null, next: Session, makeId: () => string): LearningEvent[] {
-  if (next.status !== 'active' || next.mode === 'exam') return [];
+  if (next.status !== 'active' || next.mode === 'exam' || next.matching) return [];
   const encounter = encounterFor(next);
   const itemId = next.queue[next.index];
   const base = { itemId, encounter, at: next.updatedAt };

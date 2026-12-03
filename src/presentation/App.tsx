@@ -8,8 +8,11 @@ import { type AnswerId, type Attempt, type Filter, type Item, type Library as Li
 import { legacySetContext } from '../domain/learning-sets';
 import { categoryForDeck, groupForDeck } from '../domain/categories';
 import { evaluateExercise, exercises, exerciseFor, exerciseSettings, isFlashcardReview, normaliseTranslation, type ExerciseId } from '../domain/exercises';
-import { nextQuestion, selectExerciseItems, selectItems, startSession, statistics } from '../domain/study';
+import { nextQuestion, selectExerciseItems, selectItems, startSession, matchingReviews, reviewStatistics } from '../domain/study';
 import { answerVocabulary, nextDistractor, nextVocabularyHint, prepareVocabularyQuestion, scoredAttempts, vocabularyQuestion } from '../domain/vocabulary-practice';
+import { createMatchingRound, matchingEncounter, matchingMove, matchingSize, selectMatchingCards, type MatchingTile } from '../domain/matching';
+import type { MatchingTime } from '../domain/matching-clock';
+import { MatchingView } from './MatchingView';
 import { practiceOrder } from '../domain/adaptive-practice';
 import { encounterFor, recallEvent, sessionLearningEvents, type LearningEvent } from '../domain/learning-events';
 import { projectMastery } from '../domain/mastery';
@@ -171,7 +174,7 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     return () => { active = false; };
   }, [positionKey, ready]);
   const session = library.sessions.find(s => s.id === activeId);
-  const focused = screen === 'session' && session?.status === 'active' && session.mode !== 'exam';
+  const focused = screen === 'session' && !!session && (!!session.matching || (session.status === 'active' && session.mode !== 'exam'));
   const reviewingFlashcards = screen === 'session' && session?.status === 'active' && isFlashcardReview(session);
   const practicingChoices = focused && (session?.mode === 'quick' || session?.exercise?.type === 'vocabulary-practice' || session?.exercise?.type === 'typed-translation');
   useEffect(() => { if (screen === 'session') void content.current?.scrollToTop(0); }, [screen, session?.questionStartedAt]);
@@ -237,13 +240,35 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     }
   }, [now, screen, session, run, finishExam]);
 
-  const begin = (id: ExerciseId, deckId: string, options: StudyOptions, returnTo: StudySetScreen) => void run(async () => {
+  const begin = (id: ExerciseId, deckId: string, options: StudyOptions, returnTo: SessionReturn) => void run(async () => {
     const definition = exercises[id];
     const category = categoryForDeck(library, deckId);
     const sessionFilter: Filter = { ...defaultFilter, deckId, category, target: options.target };
     const matching = selectExerciseItems(library, sessionFilter, category, id);
     const exercise = exerciseSettings(id, options.direction);
     const at = device.now();
+    if (id === 'matching') {
+      const history = library.sessions.filter(saved => saved.matching && saved.filter.deckId === deckId).sort(mostRecentFirst);
+      const saved = history.find(saved => saved.status === 'active' && saved.filter.target === sessionFilter.target);
+      if (saved) {
+        const revisited = { ...saved, updatedAt: at, revision: saved.revision + 1 };
+        await saveSession(revisited, saved);
+        openSession(revisited, returnTo);
+        return;
+      }
+      const viewport = window.visualViewport;
+      const cards = selectMatchingCards(matching, mastery, history, Date.parse(at),
+        matchingSize(viewport?.width ?? window.innerWidth, viewport?.height ?? window.innerHeight),
+        Math.random, library.items.filter(item => item.deckId === deckId));
+      if (cards.length < 2) throw new Error('Matching needs at least two cards with distinct terms and definitions.');
+      const next = startSession('cards', cards, sessionFilter, 'all-or-nothing', device.id(), at, cards.length, 0, exercise);
+      next.matching = createMatchingRound(next.queue, cards, mastery);
+      await saveSession(next, null, [], cards.map(card => ({
+        id: device.id(), itemId: card.id, encounter: matchingEncounter(next), kind: 'view', flashcard: false, at,
+      })));
+      openSession(next, returnTo);
+      return;
+    }
     const vocabulary = id === 'vocabulary-practice';
     const typed = definition.interaction === 'typed';
     const order = typed ? 'adaptive' : vocabulary || id === 'quick' ? options.practiceOrder : undefined;
@@ -268,6 +293,29 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     }
     openSession(next, returnTo);
   });
+  const exitSession = () => {
+    if (session) navigate(sessionReturn, studySetScreen(sessionReturn) ? session.filter.deckId : '');
+  };
+  const saveMatchingPair = async (first: MatchingTile, second: MatchingTile, time: MatchingTime) => {
+    if (!session) return false;
+    const result = matchingMove(session, first, second, time.elapsedMs, device.now(), device.id);
+    if (!result?.next.matching) return false;
+    result.next.matching.interrupted ||= time.interrupted;
+    let saved = false;
+    await run(async () => {
+      await saveSession(result.next, session, [], result.events);
+      saved = true;
+    });
+    return saved;
+  };
+  const leaveMatching = (time?: MatchingTime) => {
+    if (!session?.matching || !time) { exitSession(); return; }
+    void run(async () => {
+      await saveSession({ ...session, updatedAt: device.now(), revision: session.revision + 1,
+        matching: { ...session.matching!, elapsedMs: Math.max(session.matching!.elapsedMs, time.elapsedMs), interrupted: true } }, session);
+      exitSession();
+    });
+  };
   const chooseVocabulary = (id: AnswerId) => {
     if (!session) return;
     const question = vocabularyQuestion(session, library.items);
@@ -436,7 +484,13 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
         {management && <LibraryManagement library={library} groupId={management.groupId} initialDeckId={management.deckId} storage={storage}
           device={device} run={run} busy={busy} notify={setNotice} feedback={feedback} clearFeedback={clearFeedback} onClose={dismissManagement} />}
       </>}
-      {screen === 'session' && session && <SessionView key={session.id} session={session} library={library} mastery={mastery} device={device} onPreview={recordPreview} onChoiceHint={hintChoice} now={now} busy={busy} focused={focused} onExit={() => navigate(sessionReturn, studySetScreen(sessionReturn) ? session.filter.deckId : '')} onSelect={id => {
+      {screen === 'session' && session?.matching && <MatchingView key={session.id} session={session}
+        library={library} profile={profile} busy={busy} onPair={saveMatchingPair} onExit={leaveMatching}
+        onNext={() => begin('matching', session.filter.deckId, {
+          target: session.filter.target, direction: 'target-first', policy: 'all-or-nothing',
+          count: 8, minutes: 0, practiceOrder: 'adaptive',
+        }, sessionReturn)} />}
+      {screen === 'session' && session && !session.matching && <SessionView key={session.id} session={session} library={library} mastery={mastery} device={device} onPreview={recordPreview} onChoiceHint={hintChoice} now={now} busy={busy} focused={focused} onExit={exitSession} onSelect={id => {
         if (session.deadline && Date.parse(device.now()) >= Date.parse(session.deadline)) { void run(() => finishExam(session)); return; }
         const item = library.items.find(i => i.id === session.queue[session.index]);
         if (item?.kind === 'mcq') amend({ selected: item.correct.length > 1 ? (session.selected.includes(id) ? session.selected.filter(a => a !== id) : [...session.selected, id]) : [id] });
@@ -479,7 +533,7 @@ function ResumeButton({ library, session, onResume }: { library: LibraryData; se
 
 function Stat({ value, label }: { value: string; label: string }) { return <div className="stat"><strong>{value}</strong><span>{label}</span></div>; }
 
-function ProgressBreakdown({ title, rows }: { title: string; rows: { id: string; name: string; context?: string; stats: ReturnType<typeof statistics> }[] }) {
+function ProgressBreakdown({ title, rows }: { title: string; rows: { id: string; name: string; context?: string; stats: ReturnType<typeof reviewStatistics> }[] }) {
   const headingId = useId();
   return <section className="panel progress-breakdown" aria-labelledby={headingId}>
     <h2 id={headingId}>{title}</h2>
@@ -496,10 +550,10 @@ function ProgressBreakdown({ title, rows }: { title: string; rows: { id: string;
 
 function Progress({ library, filter, setFilter, now }: { library: LibraryData; filter: Filter; setFilter: (f: Filter) => void; now: number }) {
   const items = selectItems(library, { ...filter, target: 'all' });
-  const stats = statistics(items, library.attempts);
   const ids = new Set(items.map(item => item.id));
-  const attempts = library.attempts.filter(attempt => ids.has(attempt.itemId));
-  const reviews = scoredAttempts(attempts);
+  const reviews = [...scoredAttempts(library.attempts), ...matchingReviews(library.sessions)]
+    .filter(review => ids.has(review.itemId));
+  const stats = reviewStatistics(items, reviews);
   const days = Array.from({ length: 7 }, (_, index) => {
     const date = new Date(now);
     date.setDate(date.getDate() - (6 - index));
@@ -533,11 +587,11 @@ function Progress({ library, filter, setFilter, now }: { library: LibraryData; f
     </section>
     <div className="progress-breakdowns">
       <ProgressBreakdown title="By group" rows={groups.map(({ id, name }) => ({
-        id, name, stats: statistics(items.filter(item => decksById.get(item.deckId)?.subjectId === id), attempts),
+        id, name, stats: reviewStatistics(items.filter(item => decksById.get(item.deckId)?.subjectId === id), reviews),
       }))} />
       <ProgressBreakdown title="By learning set" rows={library.decks.filter(deck => deckIds.has(deck.id)).map(deck => ({
         id: deck.id, name: deck.name, context: legacySetContext(library, deck),
-        stats: statistics(items.filter(item => item.deckId === deck.id), attempts),
+        stats: reviewStatistics(items.filter(item => item.deckId === deck.id), reviews),
       }))} />
     </div>
   </div>;

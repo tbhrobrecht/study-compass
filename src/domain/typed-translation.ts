@@ -6,7 +6,7 @@ const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZÀÂÄÇÉÈÊËÎÏÔÖÙÛÜŸÁÍÓ�
 const lower = 'abcdefghijklmnopqrstuvwxyzàâäçéèêëîïôöùûüÿáíóúñãõåæøœ';
 const spacing = /[\t-\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+/g;
 
-function translationKey(text: string) {
+export function translationKey(text: string) {
   return text.normalize('NFC').replace(spacing, ' ').trim()
     .replace(/[’‘]/g, "'").replace(/[.!?。！？]+$/, '').trimEnd()
     .replace(new RegExp('[' + upper + ']', 'g'), letter => lower[upper.indexOf(letter)]);

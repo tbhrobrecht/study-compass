@@ -44,7 +44,7 @@ const compare = (a: LearningEvent, b: LearningEvent) =>
 function conservative(a: LearningEvent, b: LearningEvent) {
   if (a.kind === 'recall' && b.kind === 'recall') {
     return Number(a.correct) - Number(b.correct) || b.hints - a.hints ||
-      a.choices - b.choices ||
+      (a.matchingChoices ?? a.choices) - (b.matchingChoices ?? b.choices) ||
       learning.selfRatingCredit[a.selfRating ?? 'easy'] - learning.selfRatingCredit[b.selfRating ?? 'easy'] || a.elapsedMs - b.elapsedMs || compare(a, b);
   }
   return compare(a, b);
@@ -105,16 +105,20 @@ export function projectMastery(events: readonly LearningEvent[]): ReadonlyMap<st
           state.due = at + state.interval;
         }
       } else {
+        const matching = event.matchingChoices;
+        // The last two pairs offer too little independent recall evidence.
+        if (matching !== undefined && matching <= 2) continue;
         state.consecutiveCorrect++;
         const eligible = at - clock.recall >= learning.recallCooldown && at - clock.miss >= learning.recallCooldown;
         const assisted = event.ordinal > 1 || event.hints > 0 || event.selfRating === 'hard';
-        const rushed = event.elapsedMs < learning.minimumRecallTime;
+        const rushed = matching === undefined && event.elapsedMs < learning.minimumRecallTime;
         const due = state.lastSuccess === null || state.due === null || at >= state.due;
-        if (eligible && !rushed && (due || clock.step === 0)) {
+        if (eligible && !rushed && (due || (matching === undefined && clock.step === 0))) {
           clock.recall = at;
           const weight = (event.ordinal > 1 ? learning.retryCredit : 1)
             * (event.hints ? learning.assistedCredit ** event.hints : 1)
-            * (event.choices ? 1 - 1 / event.choices : learning.selfRatingCredit[event.selfRating ?? 'easy'])
+            * (matching !== undefined ? (matching - 2) / matching
+              : event.choices ? 1 - 1 / event.choices : learning.selfRatingCredit[event.selfRating ?? 'easy'])
             * (due ? 1 : learning.earlyCredit);
           const ceiling = assisted ? learning.masteryThresholds.familiar - 1 : 100;
           state.recall = Math.max(state.recall, Math.min(ceiling - state.familiarity, state.recall + learning.recallGain * weight));

@@ -1,3 +1,4 @@
+import { validateMatching } from '../domain/matching';
 import Dexie, { type Table } from 'dexie';
 import { categoryOf } from '../domain/categories';
 import { type Subject, type Lecture, type Deck, type Item, type Attempt, type Session, type Bookmark, type Settings, type Library, type Draft, contentKey, AttemptSchema, ItemSchema, SessionSchema, SubjectSchema, validateQuestion } from '../domain/model';
@@ -47,6 +48,15 @@ export class StudyDatabase extends Dexie {
       // Replay the expanded feed while keeping versions, conflicts and outbox receipts.
       await tx.table('syncInbox').clear();
       await stateTable.put({ ...state, cursor: '0', pendingCursor: '0', retries: 0, retryAt: 0 });
+    });
+    this.version(8).stores({}).upgrade(async tx => {
+      const table = tx.table<SyncState>('syncState');
+      const state = await table.get('sync');
+      if (!state) return;
+      // Previous clients skip matching rows. Replay the expanded feed with
+      // existing versions and outbox operations intact.
+      await tx.table('syncInbox').clear();
+      await table.put({ ...state, cursor: '0', pendingCursor: '0', retries: 0, retryAt: 0 });
     });
     this.on('versionchange', () => this.close());
   }
@@ -159,6 +169,13 @@ export class DexieStorage implements StudyStorage {
       const options = await this.db.items.bulkGet([...(session.vocabularyOptions ?? []), ...validatedAttempts.flatMap(a => a.vocabulary ? [a.vocabulary.optionId] : [])]);
       const byId = new Map([...present, ...options].filter(item => item !== undefined).map(item => [item.id, item]));
       validateVocabularyState(session, byId);
+      validateMatching(session, byId);
+      if (current?.matching && session.matching && (
+        !equal(current.queue, session.queue) || !equal(current.filter, session.filter)
+        || !equal(current.matching.definitions, session.matching.definitions)
+        || !current.matching.moves.every((move, index) => equal(move, session.matching?.moves[index])))) {
+        throw new Error('A saved Matching board and its recorded moves cannot change.');
+      }
       validatePracticeState(session, byId.get(session.queue[session.index]));
       if (current?.choiceHints && current.questionStartedAt === session.questionStartedAt && current.index === session.index
         && !current.choiceHints.every((id, index) => session.choiceHints?.[index] === id)) {

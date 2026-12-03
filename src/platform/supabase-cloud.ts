@@ -54,7 +54,7 @@ export class SupabaseCloud implements CloudPort {
     try { return await response.json(); } catch { throw new CloudError('Invalid cloud response. Local changes remain queued.', 'validation'); }
   }
   async pull(after: string, limit: number, signal: AbortSignal): Promise<CloudRecord[]> {
-    const result = await this.rpc('study_sync_pull', { p_after: after, p_limit: limit, p_learning: true }, signal);
+    const result = await this.rpc('study_sync_pull', { p_after: after, p_limit: limit, p_learning: true, p_matching: true }, signal);
     if (!Array.isArray(result)) throw new CloudError('Invalid cloud download response.', 'validation');
     return result.map(parseCloudRecord);
   }

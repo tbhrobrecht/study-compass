@@ -8,7 +8,7 @@ interface ExerciseDefinition {
   mode: Session['mode'];
   itemKind: Item['kind'];
   categories: readonly Category[];
-  interaction: 'choice' | 'recall' | 'typed' | 'vocabulary' | 'browse';
+  interaction: 'choice' | 'recall' | 'typed' | 'vocabulary' | 'browse' | 'matching';
   settings: readonly ('direction' | 'speech')[];
 }
 
@@ -19,6 +19,7 @@ export const exercises: Record<ExerciseId, ExerciseDefinition> = {
   'translation-cards': { label: 'Flashcards', mode: 'cards', itemKind: 'card', categories: ['languages'], interaction: 'recall', settings: ['direction', 'speech'] },
   'typed-translation': { label: 'Typed translation', mode: 'cards', itemKind: 'card', categories: ['languages'], interaction: 'typed', settings: ['direction', 'speech'] },
   'vocabulary-practice': { label: 'Practice', mode: 'cards', itemKind: 'card', categories: ['languages'], interaction: 'vocabulary', settings: ['speech'] },
+  matching: { label: 'Matching', mode: 'cards', itemKind: 'card', categories: ['languages', 'subjects'], interaction: 'matching', settings: [] },
   'flashcard-review': { label: 'Flashcards', mode: 'cards', itemKind: 'card', categories: ['languages'], interaction: 'browse', settings: ['direction', 'speech'] },
 };
 
@@ -27,7 +28,7 @@ export function exerciseFor(session: Pick<Session, 'mode' | 'exercise'>) {
 }
 
 export function exerciseSettings(id: ExerciseId, direction: Direction): Exercise | undefined {
-  if (id === 'vocabulary-practice') return { type: id, direction: 'target-first' };
+  if (id === 'vocabulary-practice' || id === 'matching') return { type: id, direction: 'target-first' };
   if (id === 'translation-cards' || id === 'typed-translation' || id === 'flashcard-review') return { type: id, direction };
 }
 
