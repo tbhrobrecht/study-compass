@@ -15,7 +15,7 @@ export function FlashcardSpeaker({ term, autoPrompt, disabled, buttonRef, label 
   const autoLocale = autoPrompt?.locale;
   useEffect(() => {
     if (!speech) return;
-    if (autoText && autoLocale && !disabled && !document.hidden) {
+    if (autoText && autoLocale && !document.hidden) {
       pending.current = requestAnimationFrame(() => speech.play(autoText, autoLocale, setStatus));
     }
     const stop = () => {
@@ -36,7 +36,7 @@ export function FlashcardSpeaker({ term, autoPrompt, disabled, buttonRef, label 
       window.removeEventListener('pagehide', stop);
       document.removeEventListener('visibilitychange', visibilityChanged);
     };
-  }, [speech, autoText, autoLocale, disabled, term.text, term.locale]);
+  }, [speech, autoText, autoLocale, term.text, term.locale]);
   const hint = useId();
   const press = useRef<{ id: number; x: number; y: number; started: number; moved: boolean } | null>(null);
   const clickRate = useRef<number | null>(1);
