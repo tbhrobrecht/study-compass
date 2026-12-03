@@ -49,6 +49,8 @@ Domain rows contain validated JSONB plus generated relational columns, server `v
 
 Learning mastery uses immutable events in the same transactional outbox. The adaptive mastery migration adds `study_learning_events` and an opt-in `study_sync_pull` overload. Apply the migration before using the updated client with an existing Supabase project. Update each synced device before starting adaptive vocabulary sessions. The IndexedDB upgrade replays the expanded feed once, preserving existing records, pending edits and server versions. Mastery begins with newly recorded evidence, and earlier attempts remain in study history. Full backups with mastery use version 5.
 
+Apply the typed translation migration to an existing Supabase project before deploying the client in cloud mode. It adds server validation for typed hints, answer reveals, partial credit and authored alternatives. Existing attempts retain their original grading rules. Guest mode uses the same grading rules locally and can run without this migration.
+
 ## Synchronisation rules
 
 - Writes and coalesced outbox entries commit atomically. Attempts keep unique IDs and are append-only; retries cannot add credit twice.

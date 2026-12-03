@@ -301,13 +301,13 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
   text-transform: capitalize;
 }
 
-.typed-response, .material-options, .option-fields {
+.material-options, .option-fields {
   display: grid;
   gap: .75rem;
   min-width: 0;
 }
 
-.typed-response textarea, .editor textarea {
+.editor textarea {
   min-height: 5rem;
 }
 
@@ -327,10 +327,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
   margin: 0;
   flex-shrink: 0;
   accent-color: var(--primary);
-}
-
-.speech-controls {
-  margin: .75rem 0;
 }
 
 .flashcard-session-shell {
@@ -824,3 +820,46 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
 .set-mastery-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
 .set-mastery progress { width: 100%; height: 6px; }
 .mastery-distribution { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; list-style: none; font-size: .8125rem; }
+
+.typed-practice {
+  margin-block-end: var(--keyboard-inset, 0px);
+}
+.typed-practice .vocabulary-footer:has(.typed-check) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.typed-practice .vocabulary-footer h2 {
+  inline-size: fit-content;
+  margin: 0;
+  font-size: 1rem;
+}
+.typed-reveal { justify-self: start; }
+.typed-response { display: grid; }
+.typed-response::after,
+.typed-response textarea {
+  grid-area: 1 / 1;
+  min-block-size: 44px;
+  max-block-size: 6rem;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.typed-response::after {
+  content: attr(data-answer) " ";
+  visibility: hidden;
+  overflow: hidden;
+}
+.typed-response textarea {
+  resize: none;
+  background: var(--bg);
+}
+.typed-practice del { color: var(--muted); }
+.typed-practice mark {
+  color: var(--ink);
+  background: var(--accent-surface);
+  border-block-end: 2px solid var(--primary);
+}

@@ -11,20 +11,17 @@ export function matchingVoice<T extends Pick<SpeechSynthesisVoice, 'lang' | 'loc
 
 type SpeechEvent = 'playing' | 'stopped' | 'unavailable';
 
+const playback = new WeakMap<SpeechSynthesis, { stop: (report: boolean) => void }>();
+
 export function browserSpeech(host: Pick<Window, 'speechSynthesis'> & { SpeechSynthesisUtterance?: typeof SpeechSynthesisUtterance }) {
   const synthesis = host.speechSynthesis;
   const Utterance = host.SpeechSynthesisUtterance;
   if (!synthesis || !Utterance) return null;
-  let active: SpeechSynthesisUtterance | undefined;
-  const stop = () => {
-    if (!active) return;
-    active = undefined;
-    synthesis.cancel();
-  };
+  let owned: { stop: (report: boolean) => void } | undefined;
   return {
-    stop,
+    stop() { owned?.stop(false); },
     play(text: string, locale: string, notify: (event: SpeechEvent) => void, rate = 1) {
-      stop();
+      playback.get(synthesis)?.stop(playback.get(synthesis) !== owned);
       try {
         const voices = synthesis.getVoices();
         const voice = matchingVoice(voices, locale);
@@ -33,18 +30,32 @@ export function browserSpeech(host: Pick<Window, 'speechSynthesis'> & { SpeechSy
         utterance.lang = locale;
         utterance.rate = rate;
         if (voice) utterance.voice = voice;
-        active = utterance;
+        const release = () => {
+          utterance.onend = null;
+          utterance.onerror = null;
+          playback.delete(synthesis);
+          owned = undefined;
+        };
         const finish = (event: SpeechEvent) => {
-          if (active !== utterance) return;
-          active = undefined;
+          if (owned !== current) return;
+          release();
           notify(event);
         };
+        const current = {
+          stop(report: boolean) {
+            release();
+            synthesis.cancel();
+            if (report) notify('stopped');
+          },
+        };
+        owned = current;
+        playback.set(synthesis, current);
         utterance.onend = () => finish('stopped');
         utterance.onerror = () => finish('unavailable');
         notify('playing');
         synthesis.speak(utterance);
       } catch {
-        active = undefined;
+        owned?.stop(false);
         notify('unavailable');
       }
     },

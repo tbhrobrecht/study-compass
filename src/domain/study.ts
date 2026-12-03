@@ -44,6 +44,7 @@ export function startSession(mode: Session['mode'], items: Item[], filter: Filte
 }
 export function nextQuestion(session: Session, items: readonly Item[], now: string, mastery?: ReadonlyMap<string, Mastery>, missed = false): Session {
   if (session.exercise?.type === 'vocabulary-practice' && !session.answered) throw new Error('Choose the correct translation to continue.');
+  if (session.exercise?.type === 'typed-translation' && !session.answered) throw new Error('Complete the translation to continue.');
   let queue = session.practiceOrder === 'adaptive' ? insertRetry(session.queue, session.index, missed) : [...session.queue];
   let index = session.index + 1;
   let status = session.status;
@@ -68,6 +69,7 @@ export function nextQuestion(session: Session, items: readonly Item[], now: stri
   delete next.vocabularyOptions;
   delete next.vocabularyHints;
   delete next.choiceHints;
+  delete next.typedHints;
   return next;
 }
 export function statistics(items: readonly Item[], attempts: readonly Attempt[]) {

@@ -28,8 +28,9 @@ export function recallEvent(session: Session, attempt: Attempt, choices: 0 | 2 |
     id: attempt.id, itemId: attempt.itemId, encounter: encounterFor(session), at: attempt.at,
     kind: 'recall', elapsedMs: attempt.responseMs, choices, selfRating: attempt.recall,
     correct: attempt.vocabulary ? attempt.vocabulary.optionId === attempt.itemId : attempt.perfect,
-    ordinal: attempt.vocabulary ? session.selected.length + 1 : 1,
-    hints: attempt.vocabulary?.hints?.used ?? session.choiceHints?.length ?? 0,
+    ordinal: attempt.vocabulary ? session.selected.length + 1
+      : attempt.typedRound !== undefined && session.queue.indexOf(attempt.itemId) < session.index ? 2 : 1,
+    hints: attempt.vocabulary?.hints?.used ?? session.choiceHints?.length ?? session.typedHints ?? 0,
   };
 }
 
@@ -47,7 +48,7 @@ export function sessionLearningEvents(previous: Session | null, next: Session, m
     events.push({ ...base, id: makeId(), kind: 'reveal',
       elapsedMs: Math.max(0, Date.parse(next.updatedAt) - Date.parse(next.questionStartedAt)) });
   }
-  const hintCount = (session: Session | null) => session?.choiceHints?.length ??
+  const hintCount = (session: Session | null) => session?.choiceHints?.length ?? session?.typedHints ??
     ((session?.vocabularyHints?.eliminated.length ?? 0) + Number(!!session?.vocabularyHints?.example));
   const count = hintCount(next);
   if (previous && encounterFor(previous) === encounter && count > hintCount(previous)) {

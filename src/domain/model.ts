@@ -52,6 +52,7 @@ export type Draft = Omit<Card, 'id' | 'deckId' | 'createdAt'> | Omit<Question, '
 export const AttemptSchema = z.object({
   id: Id, sessionId: Id, itemId: Id, at: Timestamp, responseMs: z.number().finite().nonnegative(),
   selected: z.array(AnswerId).max(4), score: z.number().finite().min(0).max(1),
+  typedRound: z.number().int().min(0).max(99_999).optional(),
   perfect: z.boolean(), policy: Policy, typedAnswer: z.string().max(typedAnswerLimit).optional(), recall: z.enum(['again', 'hard', 'good', 'easy']).nullable(),
   vocabulary: z.object({ optionId: Id, firstAttempt: z.boolean(),
     hints: z.object({ used: z.number().int().min(0).max(4), limit: z.number().int().min(1).max(4) }).optional(),
@@ -66,6 +67,7 @@ export const SessionSchema = z.object({
   queue: z.array(Id).min(1).max(100_000), index: z.number().int().nonnegative(),
   selected: z.array(AnswerId).max(4), optionOrder: z.array(AnswerId).max(4),
   practiceOrder: z.enum(['adaptive', 'unrestricted']).optional(),
+  typedHints: z.union([z.literal(1), z.literal(2)]).optional(),
   choiceHints: z.array(AnswerId).max(3).optional(),
   vocabularyOptions: z.array(Id).min(1).max(4).optional(),
   vocabularyHints: z.object({ example: z.string().min(1).max(vocabularyExampleLimit).optional(), eliminated: z.array(AnswerId).max(3) }).optional(),

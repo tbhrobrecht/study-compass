@@ -1,3 +1,4 @@
+import { gradeTranslation } from './typed-translation';
 import { categoryOf } from './categories';
 import { z } from 'zod';
 import { AnswerId, AttemptSchema, BookmarkSchema, DeckSchema, ItemSchema, LectureSchema, SessionSchema, SettingsSchema, SubjectSchema, type Item, type Library, type Session, validateQuestion } from './model';
@@ -54,7 +55,8 @@ export function validateLibrary(lib: Library): void {
 }
 
 export function validatePracticeState(session: Session, current?: Item) {
-  if (session.practiceOrder && session.mode !== 'quick' && session.exercise?.type !== 'vocabulary-practice') throw new Error('Invalid practice ordering.');
+  if (session.practiceOrder && session.mode !== 'quick' && session.exercise?.type !== 'vocabulary-practice' && session.exercise?.type !== 'typed-translation') throw new Error('Invalid practice ordering.');
+  if (session.typedHints && (session.exercise?.type !== 'typed-translation' || session.status !== 'active')) throw new Error('Invalid translation hints.');
   const hints = session.choiceHints;
   if (hints && (session.mode !== 'quick' || session.status !== 'active' || current?.kind !== 'mcq'
     || !hints.length || new Set(hints).size !== hints.length
@@ -103,6 +105,17 @@ export function validateAttempt(a: Library['attempts'][number], session: Session
   if (a.vocabulary) throw new Error('Unexpected vocabulary answer.');
   if (interaction === 'choice' && (item.kind !== 'mcq' || a.recall !== null || a.typedAnswer !== undefined || a.selected.some(id => !item.options.some(option => option.id === id)))) throw new Error('Invalid choice attempt.');
   if (interaction === 'recall' && (!a.recall || a.selected.length || a.typedAnswer !== undefined)) throw new Error('Invalid flashcard recall.');
+  if (a.typedRound !== undefined) {
+    if (interaction !== 'typed' || item.kind !== 'card' || a.recall !== null || a.selected.length
+      || a.typedAnswer === undefined || (a.typedAnswer !== '' && !normaliseTranslation(a.typedAnswer))) {
+      throw new Error('Invalid typed translation.');
+    }
+    // A session can advance independently on another device. The attempt's
+    // original round remains immutable even if a synced queue has diverged.
+    const expected = gradeTranslation(a.typedAnswer, item, session.exercise);
+    if (a.perfect !== expected.perfect || a.score !== expected.score) throw new Error('Attempt score does not match its answers.');
+    return;
+  }
   if (interaction === 'typed' && (a.recall !== null || a.selected.length || !a.typedAnswer || !normaliseTranslation(a.typedAnswer))) throw new Error('Invalid typed translation.');
   const expected = evaluateExercise(session, item, a.selected, a.recall, a.typedAnswer);
   if (Math.abs(a.score - expected.score) > 1e-9 || a.perfect !== expected.perfect) throw new Error('Attempt score does not match its answers.');
@@ -117,7 +130,7 @@ export function checkGroupCategories(local: Library, source: Library) {
 }
 
 export function createBackup(library: Library, exportedAt: string): string {
-  const version = library.learning_events.length || library.sessions.some(s => s.practiceOrder || s.choiceHints) ? 5
+  const version = library.learning_events.length || library.sessions.some(s => s.practiceOrder || s.choiceHints || s.typedHints) || library.attempts.some(a => a.typedRound !== undefined) ? 5
     : library.sessions.some(s => s.vocabularyHints) || library.attempts.some(a => a.vocabulary?.hints) ? 4
     : library.sessions.some(s => s.exercise?.type === 'vocabulary-practice' || s.exercise?.type === 'flashcard-review') ? 3 : 2;
   const backup = BackupSchema.parse({ format: 'studycompass', version, exportedAt, library });

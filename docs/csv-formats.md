@@ -42,6 +42,8 @@ Empty optional values are allowed. Original metadata keys are trimmed and lowerc
 
 Languages multiple-choice practice can show the target-language example as a hint when it contains the prompt and passes a check for visible answer text. The example translation stays hidden until the question is answered. Without a usable example, the lightbulb crosses out one wrong choice at a time.
 
+Typed translation accepts explicitly authored alternatives from the optional CSV or spreadsheet columns `Alternative translations` (when answering with the definition) and `Alternative terms` (when answering with the term). Separate entries with a pipe or a line break. Canonical Unicode equivalents, common whitespace differences, straight/curly apostrophes, common Latin case differences and terminal sentence punctuation are accepted. Accent-only differences and narrowly bounded spelling errors can earn partial session credit. Independent mastery credit requires a fully correct answer.
+
 ## Multiple choice
 
 Original headers:
