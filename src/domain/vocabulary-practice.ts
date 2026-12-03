@@ -160,34 +160,3 @@ export function vocabularyResults(attempts: readonly Attempt[]) {
     resolved: new Set(history.filter(correct).map(attempt => attempt.itemId)).size,
     wrong: history.filter(attempt => !correct(attempt)).length };
 }
-
-const intervals = [1, 3, 7, 14, 30, 60];
-const dayMs = 86_400_000;
-
-export function vocabularySchedule(attempts: readonly Attempt[]) {
-  const schedule = new Map<string, { due: number; streak: number }>();
-  for (const attempt of scoredAttempts(attempts).filter(attempt => attempt.vocabulary).sort(byTime)) {
-    const at = Date.parse(attempt.at);
-    const previous = schedule.get(attempt.itemId);
-    if (!attempt.perfect) schedule.set(attempt.itemId, { due: at, streak: 0 });
-    else if (!previous || at >= previous.due) {
-      const streak = Math.min((previous?.streak ?? 0) + 1, intervals.length);
-      schedule.set(attempt.itemId, { due: at + intervals[streak - 1] * dayMs, streak });
-    }
-  }
-  return schedule;
-}
-
-export function vocabularyQueue(items: readonly Item[], attempts: readonly Attempt[], now: string) {
-  const schedule = vocabularySchedule(attempts);
-  const missed: Item[] = [], due: Item[] = [], fresh: Item[] = [], early: Item[] = [];
-  for (const item of items) {
-    const review = schedule.get(item.id);
-    if (!review) fresh.push(item);
-    else if (!review.streak) missed.push(item);
-    else if (review.due <= Date.parse(now)) due.push(item);
-    else early.push(item);
-  }
-  const queue = [...shuffled(missed), ...shuffled(due), ...shuffled(fresh)];
-  return queue.length ? queue : shuffled(early);
-}

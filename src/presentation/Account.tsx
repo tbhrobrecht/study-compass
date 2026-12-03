@@ -72,7 +72,7 @@ function SyncDetails({ sync }: { sync: SyncCoordinator }) {
           <p>Cloud</p><pre className="conflict-data">{JSON.stringify(conflict.remote.data, null, 2)}</pre>
         </details>
         <div className="button-row">
-          {(['items', 'attempts', 'sessions'].includes(conflict.entity) ? ['copy', 'cloud'] as const : ['local', 'cloud'] as const)
+          {(['items', 'attempts', 'sessions', 'learning_events'].includes(conflict.entity) ? ['copy', 'cloud'] as const : ['local', 'cloud'] as const)
             .map(choice => <button key={choice} onClick={() => {
               void sync.local.resolve(conflict.key, choice, conflict.remote.version)
                 .then(() => { setError(''); sync.request(0, true); }).catch(e => setError(e.message));

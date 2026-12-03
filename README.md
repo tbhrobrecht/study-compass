@@ -37,9 +37,10 @@ The Network URL from the development server can preview the UI over local Wi-Fi 
 Study, Library, and Progress show subjects and languages together. Both types support flashcards and questions. Language sets also support vocabulary practice, typed answers, translation direction, and pronunciation. See [learning categories](docs/learning-categories.md).
 
 - **Study:** choose a subject or language and then a learning set. If there is one set, its study modes open immediately. **Study options** remembers focus, translation direction, and scoring where they apply, separately for each set on this device.
-- **Practice:** work through authored multiple-choice questions or practise vocabulary. Authored questions support multiple selections, fixed True/False order, and saved answer order. Vocabulary practice prioritises missed material in the set.
+- **Practice:** work through authored multiple-choice questions or practise vocabulary. Authored questions support multiple selections, fixed True/False order, and saved answer order. Adaptive practice gives priority to weak and due material and, for vocabulary, cards you have studied. Every matching item remains eligible. Choose **Unrestricted** in **Study options** to shuffle the set.
 - **Flashcards:** tap to reveal and swipe to move between cards. Subject flashcards include recall ratings and formulas. Cards rated **Again** return at the end.
 - **Mock exam:** choose the question count, time limit and scoring policy within the selected set. The count is capped to available unique questions. Results appear at the end and unanswered questions score zero. Timers continue while closed.
+- **Mastery:** each learning set shows its overall mastery, distribution and reviews due. **All flashcards** shows progress for each card. Generated vocabulary questions update their source card. Authored questions keep their own progress.
 - **Progress:** review group and learning-set performance and seven-day activity. Exact recall and partial credit are tracked separately.
 - **Resume:** the Study home opens the latest active session by its saved ID. **Save & leave** returns to the previous study page. Reloading an open session restores its saved state.
 

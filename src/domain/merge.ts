@@ -40,6 +40,7 @@ export function mergeLibraries(current: Library, source: Library, choices: Merge
     attempt.itemId = resolveItem(attempt.itemId);
     if (attempt.vocabulary) attempt.vocabulary.optionId = resolveItem(attempt.vocabulary.optionId);
   }
+  for (const event of incoming.learning_events) event.itemId = resolveItem(event.itemId);
   for (const bookmark of incoming.bookmarks) bookmark.id = itemAliases.get(bookmark.id) ?? bookmark.id;
   for (const entity of tables.filter(t => t !== 'items' && t !== 'attempts')) {
     for (const row of incoming[entity]) {
@@ -47,7 +48,7 @@ export function mergeLibraries(current: Library, source: Library, choices: Merge
       const existing = rows.find(r => r.id === row.id);
       if (!existing) { rows.push(row); added++; continue; }
       if (equal(normaliseRecord(entity, existing), normaliseRecord(entity, row)) || entity === 'bookmarks') continue;
-      const immutable = entity === 'sessions' && 'queue' in existing && 'queue' in row &&
+      const immutable = entity === 'learning_events' || entity === 'sessions' && 'queue' in existing && 'queue' in row &&
         (existing.mode !== row.mode || !equal(existing.exercise, row.exercise) || existing.policy !== row.policy || !equal([...new Set(existing.queue)].sort(), [...new Set(row.queue)].sort()));
       const key = keyOf(entity, row.id);
       conflicts.push({ key, entity, id: row.id, local: existing, incoming: row, immutable });

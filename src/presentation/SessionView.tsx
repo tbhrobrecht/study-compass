@@ -5,6 +5,9 @@ import type { AnswerId, Attempt, Card, Item, Library, Question, Session } from '
 import { prompt, policies, typedAnswerLimit } from '../domain/model';
 import { cardSides, evaluateExercise, exerciseFor, isFlashcardReview } from '../domain/exercises';
 import { groupForDeck } from '../domain/categories';
+import type { LearningEvent } from '../domain/learning-events';
+import type { Mastery } from '../domain/mastery';
+import type { Device } from '../ports/device';
 import { nextDistractor, nextVocabularyHint, vocabularyCredit, vocabularyHintUsage, vocabularyQuestion, vocabularyResults } from '../domain/vocabulary-practice';
 import { FlashcardSpeaker, Pronunciation } from './Pronunciation';
 import { VocabularyDetails } from './VocabularyDetails';
@@ -130,13 +133,12 @@ function VocabularyPractice({ session, card, question, library, busy, onHint, on
   </ChoicePractice>;
 }
 
-function AuthoredPractice({ session, question, library, attempts, busy, onExit, onBookmark, onSelect, onCheck, onNext }: {
+function AuthoredPractice({ session, question, library, attempts, busy, onExit, onBookmark, onSelect, onCheck, onNext, onHint }: {
   session: Session; question: Question; library: Library; attempts: number; busy: boolean;
-  onExit: () => void; onBookmark: (item: Item) => void; onSelect: (id: AnswerId) => void; onCheck: () => void; onNext: () => void;
+  onExit: () => void; onBookmark: (item: Item) => void; onSelect: (id: AnswerId) => void; onCheck: () => void; onNext: () => void; onHint: () => void;
 }) {
   const round = `${session.index}:${session.questionStartedAt}`;
-  const [hint, setHint] = useState<{ round: string; eliminated: AnswerId[] }>({ round, eliminated: [] });
-  const eliminated = hint.round === round ? hint.eliminated : [];
+  const eliminated = session.choiceHints ?? [];
   const distractor = !session.answered && nextDistractor(question, session, eliminated);
   const scrolling = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -153,7 +155,7 @@ function AuthoredPractice({ session, question, library, attempts, busy, onExit, 
   }, [round, session.answered]);
 
   return <ChoicePractice session={session} item={question} library={library} busy={busy} onExit={onExit} onBookmark={onBookmark}
-    canHint={!!distractor} onHint={() => { if (distractor) setHint({ round, eliminated: [...eliminated, distractor] }); }}
+    canHint={!!distractor} onHint={onHint}
     hinted={eliminated.length > 0} heading={heading} scrolling={scrolling} progressText={`${attempts} reviewed`}
     footer={result ? <><span /><NextChoice label="Next question" busy={busy} onNext={onNext} /></>
       : <button className="primary full authored-check" disabled={busy || !session.selected.length} onClick={onCheck}>Check answer</button>}>
@@ -168,8 +170,9 @@ function AuthoredPractice({ session, question, library, attempts, busy, onExit, 
   </ChoicePractice>;
 }
 
-export function SessionView({ session, library, busy, now, focused, onSelect, onReveal, onSubmit, onNext, onVocabularyChoice, onVocabularyHint, onMoveCard, onRate, onBookmark, onExit, onFinish }: {
-  session: Session; library: Library; busy: boolean; now: number; focused: boolean;
+export function SessionView({ session, library, mastery, device, onPreview, onChoiceHint, busy, now, focused, onSelect, onReveal, onSubmit, onNext, onVocabularyChoice, onVocabularyHint, onMoveCard, onRate, onBookmark, onExit, onFinish }: {
+  session: Session; library: Library; mastery: ReadonlyMap<string, Mastery>; device: Device;
+  onPreview: (event: LearningEvent) => Promise<boolean>; onChoiceHint: () => void; busy: boolean; now: number; focused: boolean;
   onSelect: (id: AnswerId) => void; onReveal: () => void; onSubmit: (answer?: string) => void; onNext: () => void;
   onVocabularyChoice: (id: AnswerId) => void; onVocabularyHint: () => void; onMoveCard: (index: number) => Promise<boolean>;
   onRate: (rating: NonNullable<Attempt['recall']>) => void; onBookmark: (item: Item) => void; onExit: () => void; onFinish: () => void;
@@ -204,7 +207,7 @@ export function SessionView({ session, library, busy, now, focused, onSelect, on
 
   if (session.status === 'complete' && vocabulary) {
     const result = vocabularyResults(history);
-    const unscored = session.queue.length - result.first.length;
+    const unscored = new Set(session.queue).size - result.first.length;
     return <div className="page-stack results">
       <h1 ref={heading} tabIndex={-1}>Practice complete</h1>
       <div className="panel result-card">
@@ -228,7 +231,7 @@ export function SessionView({ session, library, busy, now, focused, onSelect, on
     <h2>{mistakes.length ? 'Give these another look' : 'Everything recalled correctly'}</h2>
     {mistakes.map(a => { const q = library.items.find(i => i.id === a.itemId); return q ? <div className="panel mistake" key={a.id}><p className="meta">{Math.round(a.score * 100)}% credit · {Math.round(a.responseMs / 1000)} seconds</p><h3>{q.kind === 'card' ? cardSides(q, session.exercise).prompt : prompt(q)}</h3>{q.kind === 'mcq' ? <><p>Your answer: {a.selected.map(id => q.options.find(o => o.id === id)?.text).join('; ') || 'Unanswered'}</p><p className="correct-text">Correct: {q.options.filter(o => q.correct.includes(o.id)).map(o => o.text).join('; ')}</p>{q.explanation && <p className="preserve">{q.explanation}</p>}</> : <>{a.typedAnswer !== undefined && <p className="preserve">Your answer: {a.typedAnswer}</p>}<p className="preserve">{cardSides(q, session.exercise).answer}</p>{q.formula && <pre>{q.formula}</pre>}</>}<button onClick={() => onBookmark(q)}>{library.bookmarks.some(b => b.id === q.id) ? 'Remove bookmark' : 'Bookmark'}</button></div> : null; })}
   </div>;
-  if (browse) return <FlashcardReview key={session.id} session={session} library={library} busy={busy}
+  if (browse) return <FlashcardReview key={session.id} session={session} library={library} mastery={mastery} device={device} onPreview={onPreview} busy={busy}
     onMove={onMoveCard} onReveal={onReveal} onBookmark={onBookmark} onRate={onRate} onExit={onExit} />;
   if (!item) return <div className="panel"><h1 ref={heading} tabIndex={-1}>Material unavailable</h1><button onClick={onExit}>Back to Study</button></div>;
   if (vocabulary) {
@@ -238,7 +241,7 @@ export function SessionView({ session, library, busy, now, focused, onSelect, on
       : <div className="panel"><h1 ref={heading} tabIndex={-1}>Vocabulary unavailable</h1><button onClick={onExit}>Back</button></div>;
   }
   if (item.kind === 'mcq' && !isExam) return <AuthoredPractice session={session} question={item} library={library} attempts={attempts.length}
-    busy={busy} onExit={onExit} onBookmark={onBookmark} onSelect={onSelect} onCheck={() => onSubmit()} onNext={onNext} />;
+    busy={busy} onExit={onExit} onBookmark={onBookmark} onSelect={onSelect} onCheck={() => onSubmit()} onNext={onNext} onHint={onChoiceHint} />;
   const remaining = session.deadline ? Math.max(0, Math.ceil((Date.parse(session.deadline) - now) / 1000)) : null;
   return <div className="practice page-stack">
     <div className="section-heading compact"><button className="text-button" disabled={focused && busy} onClick={onExit}><IonIcon icon={arrowBackOutline} /> Save & leave</button>{focused

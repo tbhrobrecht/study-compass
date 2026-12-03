@@ -70,6 +70,11 @@ export class SyncLocal {
       await this.db.sessions.put(next);
       await this.storage.queue('sessions', [session.id]);
     }
+    for (const event of await this.db.learning_events.where('itemId').equals(oldId).toArray()) {
+      if (await this.db.syncVersions.get(keyOf('learning_events', event.id))) throw new Error('Synced learning history cannot be rewritten.');
+      await this.db.learning_events.put({ ...event, itemId: newId });
+      await this.storage.queue('learning_events', [event.id]);
+    }
     for (const attempt of await this.db.attempts.where('itemId').equals(oldId).or('vocabulary.optionId').equals(oldId).toArray()) {
       if (await this.db.syncVersions.get(keyOf('attempts', attempt.id))) throw new Error('Synced history cannot be rewritten. Export a backup before resolving this collision.');
       const next = { ...attempt, itemId: resolveItem(attempt.itemId) };
@@ -157,6 +162,7 @@ export class SyncLocal {
       if ('queue' in row && row.queue.some(id => !exists('items', id))) return false;
       if ('vocabularyOptions' in row && row.vocabularyOptions?.some(id => !exists('items', id))) return false;
       if (op.entity === 'bookmarks' && !exists('items', op.id)) return false;
+      if (op.entity === 'learning_events' && 'itemId' in row && !exists('items', row.itemId)) return false;
       if ('sessionId' in row) {
         const session = versions.get(keyOf('sessions', row.sessionId)) as Session | undefined;
         if (!exists('items', row.itemId) || !session?.queue.includes(row.itemId) || session.policy !== row.policy) return false;
@@ -200,9 +206,9 @@ export class SyncLocal {
       const conflict = await this.db.syncConflicts.get(key);
       if (!conflict) throw new Error('This conflict has already changed. Refresh the account screen.');
       if (expectedVersion !== undefined && conflict.remote.version !== expectedVersion) throw new Error('The cloud version changed. Compare the updated conflict before choosing again.');
-      if (choice === 'local' && ['items', 'attempts'].includes(conflict.entity)) throw new Error('Immutable history cannot be overwritten. Export a backup and retain both versions through the merge flow.');
+      if (choice === 'local' && ['items', 'attempts', 'learning_events'].includes(conflict.entity)) throw new Error('Immutable history cannot be overwritten. Export a backup and retain both versions through the merge flow.');
       if (choice === 'copy') {
-        if (!conflict.local || !['items', 'attempts', 'sessions'].includes(conflict.entity)) throw new Error('This record cannot be copied.');
+        if (!conflict.local || !['items', 'attempts', 'sessions', 'learning_events'].includes(conflict.entity)) throw new Error('This record cannot be copied.');
         const id = crypto.randomUUID();
         await this.db.table(conflict.entity).put({ ...conflict.local, id });
         await this.storage.queue(conflict.entity, [id]);

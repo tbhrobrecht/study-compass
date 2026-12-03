@@ -819,3 +819,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .9375rem/1.6 ui-mono
   .progress-breakdowns { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .main-shell:has(.settings-stack) .screen-heading, .settings-stack { max-width: 680px; margin-inline: auto; }
 }
+
+.set-mastery { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-block-start: 14px; }
+.set-mastery-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+.set-mastery progress { width: 100%; height: 6px; }
+.mastery-distribution { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; list-style: none; font-size: .8125rem; }

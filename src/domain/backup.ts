@@ -2,13 +2,14 @@ import { categoryOf } from './categories';
 import { z } from 'zod';
 import { AnswerId, AttemptSchema, BookmarkSchema, DeckSchema, ItemSchema, LectureSchema, SessionSchema, SettingsSchema, SubjectSchema, type Item, type Library, type Session, validateQuestion } from './model';
 import { evaluateExercise, exerciseFor, normaliseTranslation } from './exercises';
+import { LearningEventSchema } from './learning-events';
 import { vocabularyCredit } from './vocabulary-practice';
 
 const BackupSchema = z.object({
-  format: z.literal('studycompass'), version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), exportedAt: z.string().datetime({ offset: true }),
+  format: z.literal('studycompass'), version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]), exportedAt: z.string().datetime({ offset: true }),
   library: z.object({ subjects: z.array(SubjectSchema), lectures: z.array(LectureSchema), decks: z.array(DeckSchema),
     items: z.array(ItemSchema), attempts: z.array(AttemptSchema), sessions: z.array(SessionSchema),
-    bookmarks: z.array(BookmarkSchema), settings: z.array(SettingsSchema) }),
+    bookmarks: z.array(BookmarkSchema), settings: z.array(SettingsSchema), learning_events: z.array(LearningEventSchema).default([]) }),
 });
 
 export function validateLibrary(lib: Library): void {
@@ -27,9 +28,11 @@ export function validateLibrary(lib: Library): void {
     if (item.kind === 'mcq') { const error = validateQuestion(item); if (error) throw new Error(error); }
   }
   for (const b of lib.bookmarks) if (!items.has(b.id)) throw new Error('Bookmark has missing study material.');
+  for (const event of lib.learning_events) if (!items.has(event.itemId)) throw new Error('Learning event has missing study material.');
   for (const s of lib.sessions) {
     if (s.queue.some(id => !items.has(id)) || s.index > s.queue.length || (s.status === 'active' && s.index >= s.queue.length)) throw new Error('Session contains invalid study material or position.');
     const exercise = exerciseFor(s);
+    validatePracticeState(s, items.get(s.queue[s.index]));
     if (exercise.mode !== s.mode || s.queue.some(id => items.get(id)!.kind !== exercise.itemKind)
       || (s.exercise && s.filter.category !== 'languages')) throw new Error('Session contains incompatible material.');
     validateVocabularyState(s, items);
@@ -50,13 +53,23 @@ export function validateLibrary(lib: Library): void {
   }
 }
 
+export function validatePracticeState(session: Session, current?: Item) {
+  if (session.practiceOrder && session.mode !== 'quick' && session.exercise?.type !== 'vocabulary-practice') throw new Error('Invalid practice ordering.');
+  const hints = session.choiceHints;
+  if (hints && (session.mode !== 'quick' || session.status !== 'active' || current?.kind !== 'mcq'
+    || !hints.length || new Set(hints).size !== hints.length
+    || hints.some(id => !session.optionOrder.includes(id) || current.correct.includes(id) || session.selected.includes(id)))) {
+    throw new Error('Invalid question hints.');
+  }
+}
+
 export function validateVocabularyState(session: Session, items: ReadonlyMap<string, Item>) {
   const options = session.vocabularyOptions;
   const hints = session.vocabularyHints;
   const practice = session.exercise?.type === 'vocabulary-practice';
   if (!practice && !options && !hints) return;
   if (!practice || session.mode !== 'cards' || session.filter.category !== 'languages' || session.policy !== 'all-or-nothing'
-    || session.revealed || session.deadline || new Set(session.queue).size !== session.queue.length) throw new Error('Invalid vocabulary practice session.');
+    || session.revealed || session.deadline || (session.practiceOrder !== 'adaptive' && new Set(session.queue).size !== session.queue.length)) throw new Error('Invalid vocabulary practice session.');
   if (session.status === 'complete') {
     if (options || hints || session.optionOrder.length || session.selected.length || session.answered || session.index !== session.queue.length) throw new Error('Invalid completed vocabulary practice.');
     return;
@@ -104,7 +117,8 @@ export function checkGroupCategories(local: Library, source: Library) {
 }
 
 export function createBackup(library: Library, exportedAt: string): string {
-  const version = library.sessions.some(s => s.vocabularyHints) || library.attempts.some(a => a.vocabulary?.hints) ? 4
+  const version = library.learning_events.length || library.sessions.some(s => s.practiceOrder || s.choiceHints) ? 5
+    : library.sessions.some(s => s.vocabularyHints) || library.attempts.some(a => a.vocabulary?.hints) ? 4
     : library.sessions.some(s => s.exercise?.type === 'vocabulary-practice' || s.exercise?.type === 'flashcard-review') ? 3 : 2;
   const backup = BackupSchema.parse({ format: 'studycompass', version, exportedAt, library });
   validateLibrary(backup.library);
@@ -114,7 +128,7 @@ export function parseBackup(text: string): Library {
   let value: unknown;
   try { value = JSON.parse(text.replace(/^\uFEFF/, '')); } catch { throw new Error('This file is not valid JSON.'); }
   const parsed = BackupSchema.safeParse(value);
-  if (!parsed.success) throw new Error('Unsupported or malformed StudyCompass backup. Expected backup version 1 through 4 with a complete library.');
+  if (!parsed.success) throw new Error('Unsupported or malformed StudyCompass backup. Expected backup version 1 through 5 with a complete library.');
   validateLibrary(parsed.data.library);
   return parsed.data.library;
 }

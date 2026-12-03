@@ -4,7 +4,7 @@ import { exerciseSettings } from '../src/domain/exercises';
 import { mergeLibraries } from '../src/domain/merge';
 import { defaultFilter, emptyLibrary, type Attempt, type Card } from '../src/domain/model';
 import { nextQuestion, selectExerciseItems, startSession, statistics } from '../src/domain/study';
-import { answerVocabulary, nextVocabularyHint, prepareVocabularyQuestion, vocabularyExample, vocabularyOptions, vocabularyQuestion, vocabularyQueue, vocabularyResults, vocabularySchedule } from '../src/domain/vocabulary-practice';
+import { answerVocabulary, nextVocabularyHint, prepareVocabularyQuestion, vocabularyExample, vocabularyOptions, vocabularyQuestion, vocabularyResults } from '../src/domain/vocabulary-practice';
 import { DexieStorage, StudyDatabase } from '../src/storage/dexie';
 import { card, now } from './fixtures';
 
@@ -144,7 +144,6 @@ describe('vocabulary practice', () => {
       const history = [independent, ...(await storage.load()).attempts];
       expect(vocabularyResults(history)).toMatchObject({ correct: 0, assisted: 1, resolved: 1, wrong: 0, credit: 0.5 });
       expect(statistics(data.items, history)).toMatchObject({ accuracy: 0, average: 0.5, attempts: 1, incorrect: 1 });
-      expect(vocabularySchedule(history).get(bonjour.id)).toEqual({ due: Date.parse(now), streak: 0 });
       const competing = answerVocabulary(session, question, 'b', 'later-incorrect', '2026-01-03T00:00:00.000Z')!.attempt!;
       expect(vocabularyResults([independent, competing, right.attempt!]).credit).toBe(0);
       expect(vocabularyResults([right.attempt!, independent, competing]).credit).toBe(0);
@@ -169,7 +168,7 @@ describe('vocabulary practice', () => {
     }
   });
 
-  it('prioritises missed over due and new vocabulary, ignores retries and spaces first-try successes', () => {
+  it('filters vocabulary and flashcard sessions by first-try mistakes', () => {
     const t = (day: number) => new Date(Date.parse(now) + day * 86_400_000).toISOString();
     const attempt = (id: string, itemId: string, day: number, perfect: boolean, firstAttempt = true, sessionId = id): Attempt => ({
       id, sessionId, itemId, at: t(day), responseMs: 50, selected: [perfect ? 'a' : 'b'], perfect, score: Number(perfect), policy: 'all-or-nothing', recall: null,
@@ -177,10 +176,6 @@ describe('vocabulary practice', () => {
     });
     const history = [attempt('wrong', bonjour.id, 0, false), attempt('right', bonjour.id, 0, true, false, 'wrong'),
       attempt('first', merci.id, 0, true), attempt('early', merci.id, 0.5, true), attempt('due', merci.id, 1, true), attempt('future', non.id, 3, true)];
-    expect(vocabularySchedule(history).get(merci.id)).toEqual({ streak: 2, due: Date.parse(t(4)) });
-    expect(vocabularyQueue([oui, non, merci, bonjour], history, t(3)).map(i => i.id)).toEqual(['bonjour', 'oui']);
-    expect(vocabularyQueue([oui, non, merci, bonjour], history, t(4))[0].id).toBe(bonjour.id);
-    expect(vocabularyQueue([non], history, t(3))).toEqual([non]);
     expect(selectExerciseItems({ ...library(), attempts: history }, { ...filter, target: 'incorrect' }, 'languages', 'vocabulary-practice')).toEqual([bonjour]);
     expect(selectExerciseItems({ ...library(), attempts: history }, { ...filter, target: 'incorrect' }, 'languages', 'flashcard-review')).toEqual([bonjour]);
   });

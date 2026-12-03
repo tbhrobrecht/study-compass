@@ -7,6 +7,8 @@ import { CloudError, type CloudPort } from '../src/ports/cloud';
 import { equal, keyOf, normaliseRecord, type CloudRecord, type Operation, type UploadResult } from '../src/domain/sync';
 import { contentKey, defaultFilter, emptyLibrary, type Item } from '../src/domain/model';
 import { card, fixture, now } from './fixtures';
+import { type LearningEvent } from '../src/domain/learning-events';
+import { projectMastery } from '../src/domain/mastery';
 import { startSession } from '../src/domain/study';
 import { answerVocabulary, nextVocabularyHint, prepareVocabularyQuestion, vocabularyQuestion } from '../src/domain/vocabulary-practice';
 
@@ -20,7 +22,7 @@ class Cloud implements CloudPort {
     return ops.map(op => {
       const old = this.rows.get(op.key);
       if (old && equal(old.data, op.data)) return { opId: op.opId, status: 'unchanged', record: structuredClone(old) };
-      if (old && (old.version !== op.baseVersion || ['items','attempts'].includes(op.entity))) return { opId: op.opId, status: 'conflict', record: structuredClone(old) };
+      if (old && (old.version !== op.baseVersion || ['items','attempts','learning_events'].includes(op.entity))) return { opId: op.opId, status: 'conflict', record: structuredClone(old) };
       if (op.entity === 'items' && op.data) {
         const match = [...this.rows.values()].find(r => r.entity === 'items' && r.data && (r.data as Item).deckId === (op.data as Item).deckId && contentKey(r.data as Item) === contentKey(op.data as Item));
         if (match) return { opId: op.opId, status: 'duplicate', record: structuredClone(match) };
@@ -35,6 +37,67 @@ function device(cloud = new Cloud()) { const storage = new DexieStorage(new Stud
 afterEach(async () => { runners.splice(0).forEach(r => r.stop()); for (const s of stores.splice(0)) await s.db.delete(); });
 
 describe('durable account synchronisation', () => {
+  it('converges on learning evidence from two offline devices after a lost acknowledgement', async () => {
+    const laptop = device();
+    const phone = device(laptop.cloud);
+    await laptop.storage.restore(fixture());
+    await laptop.sync.sync(true);
+    await phone.sync.sync(true);
+    phone.sync.setOnline(false);
+    const evidence = { id: crypto.randomUUID(), itemId: card.id, encounter: 'shared question', at: now,
+      kind: 'recall', ordinal: 1, elapsedMs: 2000, choices: 4, selfRating: null, hints: 0, correct: true } satisfies LearningEvent;
+    await laptop.storage.recordLearning(evidence);
+    await phone.storage.recordLearning({ ...evidence, id: crypto.randomUUID(), correct: false });
+    await phone.storage.recordLearning({ id: crypto.randomUUID(), itemId: card.id, encounter: 'flashcard visit',
+      at: now, kind: 'view', flashcard: true });
+    await phone.sync.sync(true);
+    expect(phone.sync.getSnapshot().phase).toBe('offline');
+    expect((await phone.local.status()).pending).toBe(2);
+
+    const send = laptop.cloud.push.bind(laptop.cloud);
+    let lost = false;
+    laptop.cloud.push = async operations => {
+      const result = await send(operations);
+      if (!lost && operations[0].entity === 'learning_events') {
+        lost = true;
+        throw new CloudError('Lost acknowledgement', 'timeout');
+      }
+      return result;
+    };
+    await laptop.sync.sync(true);
+    await laptop.sync.sync(true);
+    phone.sync.setOnline(true);
+    await phone.sync.sync(true);
+    await laptop.sync.sync(true);
+    const left = (await laptop.storage.load()).learning_events;
+    const right = (await phone.storage.load()).learning_events;
+    expect(left).toEqual(right);
+    expect(left).toHaveLength(3);
+    expect(projectMastery(left).get(card.id)).toMatchObject({ firstAttempts: 1, incorrect: 1, flashcardExposures: 1 });
+    expect((await laptop.local.status()).pending).toBe(0);
+    expect((await phone.local.status()).pending).toBe(0);
+  });
+
+  it('remaps unsent learning events to the synced item when two imports deduplicate', async () => {
+    const laptop = device();
+    const phone = device(laptop.cloud);
+    const remote = fixture();
+    await laptop.storage.restore(remote);
+    await laptop.sync.sync(true);
+    const local = fixture();
+    const duplicate = local.items.find(item => item.id === card.id)!;
+    duplicate.id = 'locally-imported-card';
+    await phone.storage.restore(local);
+    const event = { id: crypto.randomUUID(), itemId: duplicate.id, encounter: 'independent view',
+      at: now, kind: 'view', flashcard: true } satisfies LearningEvent;
+    await phone.storage.recordLearning(event);
+    await phone.sync.sync(true);
+    await laptop.sync.sync(true);
+    const canonical = { ...event, itemId: card.id };
+    expect((await phone.storage.load()).learning_events).toEqual([canonical]);
+    expect((await laptop.storage.load()).learning_events).toEqual([canonical]);
+  });
+
   it('replays a download staged before hint support and uploads the original pending edit', async () => {
     const account = device();
     const target = { ...card, id: 'hello', term: 'Bonjour', definition: 'Hello' };
@@ -53,8 +116,19 @@ describe('durable account synchronisation', () => {
     await account.storage.commitSession(answer.next, hinted.revision, [answer.attempt!]);
     await account.sync.sync(true);
 
-    const [committed, ...unapplied] = await account.cloud.pull('0', 200);
-    const staged = unapplied.map(record => {
+    const priorEvidence: LearningEvent = { id: crypto.randomUUID(), itemId: target.id, encounter: 'another device',
+      kind: 'view', flashcard: true, at: now };
+    await account.storage.recordLearning(priorEvidence);
+    await account.sync.sync(true);
+    // The old feed could advance to this later subject edit while omitting learning events.
+    const committedSubject = { ...subject, name: 'French study' };
+    await account.storage.saveSubject(committedSubject);
+    await account.storage.preferences({ id: 'preferences', theme: 'dark' });
+    await account.sync.sync(true);
+    const records = await account.cloud.pull('0', 200);
+    const committed = records.find(record => record.entity === 'subjects')!;
+    const unapplied = records.filter(record => record.entity !== 'subjects');
+    const staged = unapplied.filter(record => record.entity !== 'learning_events').map(record => {
       if (record.entity === 'attempts' && record.data && 'vocabulary' in record.data) {
         delete record.data.vocabulary?.hints; // Pre-hint builds stripped this field.
       }
@@ -72,7 +146,7 @@ describe('durable account synchronisation', () => {
       data: edited, changedAt: now } satisfies Operation;
     try {
       await old.table('subjects').put(edited);
-      await old.table('syncVersions').put({ key, version: committed.version, data: subject });
+      await old.table('syncVersions').put({ key, version: committed.version, data: committedSubject });
       await old.table('syncOutbox').put(edit);
       await old.table('syncInbox').bulkPut(staged);
       await old.table('syncState').put({ id: 'sync', cursor: committed.seq, pendingCursor: staged.at(-1)!.seq,
@@ -85,13 +159,14 @@ describe('durable account synchronisation', () => {
     const sync = new SyncCoordinator(local, account.cloud);
     runners.push(sync);
     expect(await local.status()).toMatchObject({ pending: 1, state: {
-      cursor: committed.seq, pendingCursor: committed.seq, lastSuccess: now, retries: 0, retryAt: 0,
+      cursor: '0', pendingCursor: '0', lastSuccess: now, retries: 0, retryAt: 0,
     } });
     expect(await storage.load()).toMatchObject({ subjects: [edited] });
     expect(await local.pending()).toEqual([edit]);
     await sync.sync();
     expect(sync.getSnapshot()).toMatchObject({ phase: 'idle', pending: 0, error: null });
     expect((await storage.load()).attempts).toEqual([answer.attempt]);
+    expect((await storage.load()).learning_events).toEqual([priorEvidence]);
     expect(account.cloud.rows.get(key)?.data).toEqual(edited);
   });
 

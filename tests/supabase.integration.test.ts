@@ -8,6 +8,8 @@ import { SyncLocal } from '../src/sync/local';
 import { SyncCoordinator } from '../src/sync/coordinator';
 import { normaliseRecord, tables, type Operation } from '../src/domain/sync';
 import { fixture, now } from './fixtures';
+import type { LearningEvent } from '../src/domain/learning-events';
+import { projectMastery } from '../src/domain/mastery';
 import { startSession } from '../src/domain/study';
 import { defaultFilter, emptyLibrary, type Card } from '../src/domain/model';
 import { parseCsv } from '../src/domain/csv';
@@ -64,9 +66,34 @@ describe.skipIf(process.env.STUDYCOMPASS_SUPABASE_TEST !== '1')('real local Supa
     }
     const [laptop,phone]=devices;expect((await phone.storage.load()).items).toHaveLength(2);
     for(const [index,d]of devices.entries()){const session=(await d.storage.load()).sessions[0];await d.storage.commitSession({...session,revision:session.revision+1,answered:true,selected:['a','c']},session.revision,[{id:`real-attempt-${index}`,sessionId:session.id,itemId:'q1',at:now,responseMs:5,selected:['a','c'],score:1,perfect:true,policy:'penalised',recall:null}]);}
+    const exposure = { id: crypto.randomUUID(), itemId: 'c1', encounter: 'card visit',
+      kind: 'view', flashcard: true, at: now } satisfies LearningEvent;
+    const reveal = { id: crypto.randomUUID(), itemId: exposure.itemId, encounter: exposure.encounter,
+      kind: 'reveal', elapsedMs: 1200, at: now } satisfies LearningEvent;
+    await laptop.storage.recordLearning(exposure);
+    await phone.storage.recordLearning(reveal);
     phone.sync.setOnline(false);await phone.sync.sync();expect((await phone.local.status()).pending).toBeGreaterThan(0);
     await laptop.sync.sync(true);phone.sync.setOnline(true);await phone.sync.sync(true);await laptop.sync.sync(true);
     expect((await laptop.storage.load()).attempts).toHaveLength(2);expect((await phone.storage.load()).attempts).toHaveLength(2);
+    for (const d of devices) {
+      const events = (await d.storage.load()).learning_events;
+      expect(events).toHaveLength(2);
+      expect(projectMastery(events).get('c1')).toMatchObject({ score: 5, reveals: 1, flashcardExposures: 1 });
+    }
+    const learningOp = op('learning_events', reveal.id, reveal);
+    for (const request of [learningOp, learningOp]) {
+      const repeated = await a.rpc('study_sync_push', { p_operations: [request] });
+      expect(repeated.error).toBeNull();
+      expect(repeated.data?.[0].status).toBe('unchanged');
+    }
+    const changed = await a.rpc('study_sync_push', { p_operations: [op('learning_events', reveal.id, { ...reveal, elapsedMs: 2200 }, 1)] });
+    expect(changed.data?.[0].status).toBe('conflict');
+    const bad = { ...reveal, id: crypto.randomUUID(), elapsedMs: -1 };
+    expect((await a.rpc('study_sync_push', { p_operations: [op('learning_events', bad.id, bad)] })).error).not.toBeNull();
+    expect((await b.from('study_learning_events').select('*')).data).toEqual([]);
+    expect((await anon.from('study_learning_events').select('*')).error).not.toBeNull();
+    const legacy = await a.rpc('study_sync_pull', { p_after: 0, p_limit: 200 });
+    expect(legacy.data?.some((row: { entity: string }) => row.entity === 'learning_events')).toBe(false);
     // A transport retry after a server commit must not duplicate history.
     const first=(await a.from('study_attempts').select('*')).data!;expect(first).toHaveLength(2);
     const canonical=op('items','canonical-copy',{...fixture().items[0],id:'canonical-copy'});const duplicate=await a.rpc('study_sync_push',{p_operations:[canonical]});expect(duplicate.data?.[0]).toMatchObject({status:'duplicate',record:{id:'q1'}});
@@ -216,6 +243,7 @@ describe.skipIf(process.env.STUDYCOMPASS_SUPABASE_TEST !== '1')('real local Supa
     const oversized=await fetch(`${url}/functions/v1/delete-account`,{method:'POST',headers:{apikey:key,Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({password:'x'.repeat(5000)})});expect(oversized.status).toBe(413);
     const bad=await fetch(`${url}/functions/v1/delete-account`,{method:'POST',headers:{apikey:key,Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({password:'wrong'})});expect(bad.status).toBe(401);
     const good=await fetch(`${url}/functions/v1/delete-account`,{method:'POST',headers:{apikey:key,Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({password})});expect(good.status).toBe(200);
+    expect((await admin.from('study_learning_events').select('id').eq('owner_id',ids[0])).data).toEqual([]);
     expect((await admin.from('study_subjects').select('*').eq('owner_id',ids[0])).data).toEqual([]);expect((await admin.auth.admin.getUserById(ids[1])).data.user?.id).toBe(ids[1]);
   },30000);
 });

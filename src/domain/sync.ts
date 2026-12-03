@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { SubjectSchema, LectureSchema, DeckSchema, ItemSchema, SessionSchema, AttemptSchema, BookmarkSchema, SettingsSchema, type Library } from './model';
 
-export const tables = ['subjects', 'lectures', 'decks', 'items', 'sessions', 'attempts', 'bookmarks', 'settings'] as const;
+import { LearningEventSchema } from './learning-events';
+
+export const tables = ['subjects', 'lectures', 'decks', 'items', 'sessions', 'attempts', 'bookmarks', 'settings', 'learning_events'] as const;
 export type Entity = typeof tables[number];
 export type RecordData = Library[Entity][number];
 export const EntitySchema = z.enum(tables);
-export const schemas = { subjects: SubjectSchema, lectures: LectureSchema, decks: DeckSchema, items: ItemSchema, sessions: SessionSchema, attempts: AttemptSchema, bookmarks: BookmarkSchema, settings: SettingsSchema };
+export const schemas = { subjects: SubjectSchema, lectures: LectureSchema, decks: DeckSchema, items: ItemSchema, sessions: SessionSchema, attempts: AttemptSchema, bookmarks: BookmarkSchema, settings: SettingsSchema, learning_events: LearningEventSchema };
 export const CloudRecordSchema = z.object({
   entity: EntitySchema, id: z.string().min(1).max(200), version: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   seq: z.string().regex(/^\d+$/), data: z.unknown().nullable(),

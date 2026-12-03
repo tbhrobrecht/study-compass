@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { IonIcon } from '@ionic/react';
 import { arrowBackOutline, bookmark, bookmarkOutline, chevronBackOutline, chevronForwardOutline, layersOutline } from 'ionicons/icons';
+import type { LearningEvent } from '../domain/learning-events';
+import { masteryLevel, type Mastery } from '../domain/mastery';
+import type { Device } from '../ports/device';
 import type { Attempt, Card, Item, Library, Session } from '../domain/model';
 import { cardSides } from '../domain/exercises';
 import { groupForDeck } from '../domain/categories';
@@ -8,7 +11,7 @@ import { flashcardVocabulary } from '../domain/vocabulary';
 import { FlashcardSpeaker } from './Pronunciation';
 import { VocabularyDetailList } from './VocabularyDetails';
 
-type View = { kind: 'review' | 'overview' } | { kind: 'preview'; index: number; revealed: boolean };
+type View = { kind: 'review' | 'overview' } | { kind: 'preview'; index: number; revealed: boolean; encounter: string; startedAt: string };
 type Direction = -1 | 1;
 type MoveCard = (index: number) => boolean | Promise<boolean>;
 type Gesture = {
@@ -329,11 +332,13 @@ function CardStack({ cards, index, revealed, session, library, busy, onMove, onR
   </div>;
 }
 
-export function FlashcardReview({ session, library, busy, onMove, onReveal, onBookmark, onRate, onExit }: {
-  session: Session; library: Library; busy: boolean; onMove: MoveCard;
+export function FlashcardReview({ session, library, mastery, device, onPreview, busy, onMove, onReveal, onBookmark, onRate, onExit }: {
+  session: Session; library: Library; mastery: ReadonlyMap<string, Mastery>; device: Device;
+  onPreview: (event: LearningEvent) => Promise<boolean>; busy: boolean; onMove: MoveCard;
   onReveal: () => void; onBookmark: (item: Item) => void; onRate: (rating: NonNullable<Attempt['recall']>) => void; onExit: () => void;
 }) {
   const [view, setView] = useState<View>({ kind: 'review' });
+  const masteryId = useId();
   const [query, setQuery] = useState('');
   const [onlyBookmarked, setOnlyBookmarked] = useState(false);
   const [limit, setLimit] = useState(50);
@@ -354,6 +359,22 @@ export function FlashcardReview({ session, library, busy, onMove, onReveal, onBo
   const canRate = !session.exercise && !!card
     && (!groupForDeck(library, card.deckId)?.language || session.filter.category === 'languages');
   const showOverview = () => setView({ kind: 'overview' });
+  const openPreview = async (position: number) => {
+    const item = cards[position];
+    if (!item) return false;
+    const at = device.now();
+    const id = device.id();
+    const saved = await onPreview({ id, itemId: item.id, encounter: id, at, kind: 'view', flashcard: true });
+    if (saved) setView({ kind: 'preview', index: position, revealed: false, encounter: id, startedAt: at });
+    return saved;
+  };
+  const revealPreview = async () => {
+    if (view.kind !== 'preview' || !card) return;
+    if (view.revealed) { setView({ ...view, revealed: false }); return; }
+    const at = device.now();
+    if (await onPreview({ kind: 'reveal', id: device.id(), itemId: card.id, encounter: view.encounter, at,
+      elapsedMs: Math.max(0, Date.parse(at) - Date.parse(view.startedAt)) })) setView({ ...view, revealed: true });
+  };
 
   if (view.kind === 'overview') {
     const bookmarked = new Set(library.bookmarks.map(mark => mark.id));
@@ -376,8 +397,9 @@ export function FlashcardReview({ session, library, busy, onMove, onReveal, onBo
       {!matches.length && <p role="status" className="meta">{onlyBookmarked && !search ? 'No bookmarked flashcards yet.' : 'No matching flashcards.'}</p>}
       <ul className="flashcard-list">{matches.slice(0, limit).map(({ card, index: matchIndex }) =>
         <li key={matchIndex}><button aria-current={matchIndex === session.index || undefined} aria-label={`Open ${card.term}`}
-          onClick={() => setView({ kind: 'preview', index: matchIndex, revealed: false })}>
-          <span><strong>{card.term}</strong><span className="meta">{card.definition}</span></span>
+          aria-describedby={`${masteryId}-${matchIndex}`} disabled={busy} onClick={() => void openPreview(matchIndex)}>
+          <span><strong>{card.term}</strong><span className="meta">{card.definition}</span>
+            <span className="meta" id={`${masteryId}-${matchIndex}`}>{masteryLevel(mastery.get(card.id))} · {Math.floor(mastery.get(card.id)?.score ?? 0)}%</span></span>
           {bookmarked.has(card.id) ? <IonIcon icon={bookmark} aria-label="Bookmarked" /> : <IonIcon icon={chevronForwardOutline} aria-hidden="true" />}
         </button></li>)}</ul>
       {matches.length > limit && <button className="align-start" onClick={() => setLimit(limit + 50)}>Show more flashcards</button>}
@@ -396,8 +418,8 @@ export function FlashcardReview({ session, library, busy, onMove, onReveal, onBo
     </div>
     {cards[index] ? <CardStack key={view.kind} cards={cards} index={index} revealed={revealed}
       session={session} library={library} busy={busy} onBookmark={onBookmark}
-      onMove={view.kind === 'preview' ? index => { setView({ kind: 'preview', index, revealed: false }); return true; } : onMove}
-      onReveal={view.kind === 'preview' ? () => setView({ ...view, revealed: !revealed }) : onReveal} />
+      onMove={view.kind === 'preview' ? openPreview : onMove}
+      onReveal={view.kind === 'preview' ? () => void revealPreview() : onReveal} />
       : <p role="status">Material unavailable</p>}
     {view.kind === 'review' && <div className="flashcard-footer">
       {revealed && canRate && <div className="recall-grid" role="group" aria-label="Rate your recall">

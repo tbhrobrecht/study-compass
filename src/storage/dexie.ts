@@ -1,7 +1,8 @@
 import Dexie, { type Table } from 'dexie';
 import { categoryOf } from '../domain/categories';
 import { type Subject, type Lecture, type Deck, type Item, type Attempt, type Session, type Bookmark, type Settings, type Library, type Draft, contentKey, AttemptSchema, ItemSchema, SessionSchema, SubjectSchema, validateQuestion } from '../domain/model';
-import { checkGroupCategories, validateAttempt, validateLibrary, validateVocabularyState } from '../domain/backup';
+import { checkGroupCategories, validateAttempt, validateLibrary, validatePracticeState, validateVocabularyState } from '../domain/backup';
+import { LearningEventSchema, type LearningEvent } from '../domain/learning-events';
 import { vocabularyHintUsage } from '../domain/vocabulary-practice';
 import type { StudyStorage } from '../ports/storage';
 import { equal, initialSyncState, keyOf, normaliseRecord, type Entity, type Operation, type SyncVersion, type SyncConflict, type SyncState, type SyncInbox, type SyncFlag } from '../domain/sync';
@@ -9,6 +10,7 @@ import { equal, initialSyncState, keyOf, normaliseRecord, type Entity, type Oper
 export class StudyDatabase extends Dexie {
   subjects!: Table<Subject>; lectures!: Table<Lecture>; decks!: Table<Deck>;
   items!: Table<Item>; attempts!: Table<Attempt>; sessions!: Table<Session>;
+  learning_events!: Table<LearningEvent>;
   bookmarks!: Table<Bookmark>; settings!: Table<Settings>;
   syncOutbox!: Table<Operation, string>; syncVersions!: Table<SyncVersion, string>;
   syncConflicts!: Table<SyncConflict, string>; syncState!: Table<SyncState, string>;
@@ -36,6 +38,15 @@ export class StudyDatabase extends Dexie {
       // Replay only the unapplied download from the last committed cursor.
       await tx.table('syncInbox').clear();
       await stateTable.put({ ...state, pendingCursor: state.cursor, retries: 0, retryAt: 0 });
+    });
+    this.version(7).stores({ learning_events: 'id,itemId,[itemId+encounter+kind]' }).upgrade(async tx => {
+      const stateTable = tx.table<SyncState>('syncState');
+      const state = await stateTable.get('sync');
+      if (!state) return;
+      // The old feed could advance past learning events from an upgraded device.
+      // Replay the expanded feed while keeping versions, conflicts and outbox receipts.
+      await tx.table('syncInbox').clear();
+      await stateTable.put({ ...state, cursor: '0', pendingCursor: '0', retries: 0, retryAt: 0 });
     });
     this.on('versionchange', () => this.close());
   }
@@ -75,6 +86,7 @@ export class DexieStorage implements StudyStorage {
       decks: await this.db.decks.toArray(), items: await this.db.items.toArray(),
       attempts: await this.db.attempts.toArray(), sessions: await this.db.sessions.toArray(),
       bookmarks: await this.db.bookmarks.toArray(), settings: await this.db.settings.toArray(),
+      learning_events: await this.db.learning_events.toArray(),
     }));
     this.assertActive(); return result;
   }
@@ -134,7 +146,7 @@ export class DexieStorage implements StudyStorage {
       return additions.length;
     });
   }
-  async commitSession(session: Session, expectedRevision: number | null, attempts: Attempt[] = []) {
+  async commitSession(session: Session, expectedRevision: number | null, attempts: Attempt[] = [], learningEvents: LearningEvent[] = []) {
     session = SessionSchema.parse(session);
     const validatedAttempts = attempts.map(attempt => AttemptSchema.parse(attempt));
     await this.write(async () => {
@@ -147,6 +159,11 @@ export class DexieStorage implements StudyStorage {
       const options = await this.db.items.bulkGet([...(session.vocabularyOptions ?? []), ...validatedAttempts.flatMap(a => a.vocabulary ? [a.vocabulary.optionId] : [])]);
       const byId = new Map([...present, ...options].filter(item => item !== undefined).map(item => [item.id, item]));
       validateVocabularyState(session, byId);
+      validatePracticeState(session, byId.get(session.queue[session.index]));
+      if (current?.choiceHints && current.questionStartedAt === session.questionStartedAt && current.index === session.index
+        && !current.choiceHints.every((id, index) => session.choiceHints?.[index] === id)) {
+        throw new Error('Hints already used on this question must be retained.');
+      }
       if (current?.exercise?.type === 'vocabulary-practice' && current.index === session.index && current.vocabularyHints) {
         const { example, eliminated } = current.vocabularyHints;
         if ((example !== undefined && session.vocabularyHints?.example !== example)
@@ -171,7 +188,30 @@ export class DexieStorage implements StudyStorage {
       await this.db.sessions.put(session);
       await this.queue('sessions', [session.id]);
       await this.queue('attempts', attempts.map(a => a.id));
+      await this.appendLearning(learningEvents);
     });
+  }
+  async recordLearning(event: LearningEvent) {
+    await this.write(() => this.appendLearning([event]));
+  }
+  private async appendLearning(events: LearningEvent[]) {
+    const ids: string[] = [];
+    for (const input of events) {
+      const event = LearningEventSchema.parse(input);
+      if (!await this.db.items.get(event.itemId)) throw new Error('Learning event refers to missing material.');
+      const existing = await this.db.learning_events.get(event.id);
+      if (existing) {
+        if (!equal(existing, event)) throw new Error('Learning event ID conflicts with existing history.');
+        continue;
+      }
+      if (event.kind === 'view' || event.kind === 'reveal') {
+        const observed = await this.db.learning_events.where('[itemId+encounter+kind]').equals([event.itemId, event.encounter, event.kind]).first();
+        if (observed) continue;
+      }
+      await this.db.learning_events.add(event);
+      ids.push(event.id);
+    }
+    if (ids.length) await this.queue('learning_events', ids);
   }
   async bookmark(id: string, enabled: boolean, at: string) {
     await this.write(async () => {
@@ -196,6 +236,10 @@ export class DexieStorage implements StudyStorage {
         const existing = local.attempts.find(a => a.id === attempt.id);
         const canonical = (a: Attempt) => normaliseRecord('attempts', a);
         if (existing && !equal(canonical(existing), canonical(attempt))) throw new Error('An attempt ID conflicts with local history.');
+      }
+      for (const event of incoming.learning_events) {
+        const existing = local.learning_events.find(row => row.id === event.id);
+        if (existing && !equal(existing, event)) throw new Error('A learning event ID conflicts with local history.');
       }
       const merged = Object.fromEntries(Object.keys(local).map(key => {
         const k = key as keyof Library;

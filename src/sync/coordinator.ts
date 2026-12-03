@@ -116,7 +116,7 @@ export class SyncCoordinator {
       await this.download();
       // Preserve relational order. Parent edits share a transaction; new material
       // is acknowledged/remapped before sessions and attempts reference it.
-      const groups = [['subjects'], ['lectures'], ['decks'], ['items'], ['sessions'], ['attempts'], ['bookmarks'], ['settings']];
+      const groups = [['subjects'], ['lectures'], ['decks'], ['items'], ['sessions'], ['attempts'], ['bookmarks'], ['settings'], ['learning_events']];
       for (const group of groups) {
         for (let batch = 0; batch < 1000; batch++) {
           if (this.stopped) return;
