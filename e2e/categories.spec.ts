@@ -220,10 +220,14 @@ test('saves vocabulary guesses and option order, then prioritises the missed ter
   await expect(page.getByText('Correct after retry', { exact: true })).toBeVisible();
   for (let index = 1; index < 4; index++) {
     await page.getByRole('button', { name: 'Next question' }).click();
-    await expect(page.getByText(`${index + 1} of 4`, { exact: true })).toBeVisible();
+    await expect(page.getByText(`${index + 1} of 5`, { exact: true })).toBeVisible();
     await chooseCorrect();
     await expect(page.getByText('Correct on the first try', { exact: true })).toBeVisible();
   }
+  await page.getByRole('button', { name: 'Next question' }).click();
+  await expect(page.getByText('5 of 5', { exact: true })).toBeVisible();
+  await expect(heading).toHaveText(term);
+  await chooseCorrect();
   await page.getByRole('button', { name: 'Finish practice' }).click();
   await expect(page.getByText('3 of 4 correct on the first try')).toBeVisible();
   await expect(page.getByText('4 eventually correct · 1 incorrect choice')).toBeVisible();
@@ -231,7 +235,7 @@ test('saves vocabulary guesses and option order, then prioritises the missed ter
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await studyMode(page, 'Practice').click();
   await expect(heading).toHaveText(term);
-  await expect(page.getByText('1 of 1', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 of 4', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Save & leave' }).click();
   await expect(nav).toBeVisible();
 });
@@ -717,4 +721,48 @@ test('keeps a 2500-card language library responsive and searches beyond the firs
   expect(await page.locator('.shell').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(await page.getByRole('dialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('hsk-large-library.png'), fullPage: true });
+});
+
+test('shares offline flashcard and MCQ mastery and offers unrestricted practice', async ({ page, context, browserName }) => {
+  const host = await offlineHost();
+  try {
+    await page.goto(host.url);
+    await fillFrenchSet(page);
+    await openStudyGroup(page, 'French');
+    const summary = page.getByRole('region', { name: 'Set mastery' });
+    await expect(summary.getByText('0% mastery')).toBeVisible();
+    await page.clock.setFixedTime(new Date('2026-12-01T10:00:00Z'));
+    await studyMode(page, 'Flashcards').click();
+    const term = await page.locator('.question-text').innerText();
+    await page.clock.setFixedTime(new Date('2026-12-01T10:00:02Z'));
+    await flashcardLowerArea(page).click();
+    await expect(page.locator('.flashcard-translation')).toBeVisible();
+    await studyMode(page, 'All flashcards').click();
+    await expect(studyMode(page, `Open ${term}`)).toContainText('Weak · 5%');
+    await expect(studyMode(page, `Open ${term}`)).toHaveAccessibleDescription('Weak · 5%');
+    await studyMode(page, 'Back to review').click();
+    await studyMode(page, 'Back').click();
+    await expect(summary.getByText('1% mastery')).toBeVisible();
+
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    await host.close();
+    if (browserName !== 'webkit') await context.setOffline(true);
+    await studyMode(page, 'Practice').click();
+    await expect(page.locator('.question-text')).toHaveText(term);
+    await page.clock.setFixedTime(new Date('2026-12-01T10:00:04Z'));
+    const translations: Record<string, string> = { Bonjour: 'Hello', Merci: 'Thank you', Oui: 'Yes', Non: 'No' };
+    await page.getByRole('group', { name: 'Answer options' }).getByRole('button').filter({ hasText: translations[term] }).click();
+    await expect(page.getByText('Correct on the first try', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.locator('.question-text')).toHaveText(term);
+    await studyMode(page, 'Save & leave').click();
+    await expect(summary.getByText('6% mastery')).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('set-mastery.png') });
+
+    await page.getByText('Study options', { exact: true }).click();
+    await page.getByLabel('Practice order').selectOption('unrestricted');
+    await studyMode(page, 'Practice').click();
+    await expect(page.getByText('1 of 4', { exact: true })).toBeVisible();
+    await expect(page.getByText('Correct on the first try', { exact: true })).toHaveCount(0);
+  } finally { await host.close(); }
 });

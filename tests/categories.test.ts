@@ -59,16 +59,17 @@ describe('category boundaries and migration', () => {
     data.items.sort((a, b) => a.id.localeCompare(b.id));
     data.attempts.push({ id: 'mcq-response', itemId: 'q1', sessionId: 'session1', at: now, responseMs: 2,
       selected: ['a', 'c'], score: 1, perfect: true, policy: 'penalised', recall: null });
-    for (const [key, rows] of Object.entries(data)) await old.table(key).bulkAdd(rows);
+    const legacy = Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'learning_events'));
+    for (const [key, rows] of Object.entries(legacy)) await old.table(key).bulkAdd(rows);
     old.close();
     const storage = new DexieStorage(new StudyDatabase(name), true);
     try {
       const loaded = await storage.load();
-      expect(storage.db.verno).toBe(6);
+      expect(storage.db.verno).toBe(7);
       expect(loaded).toEqual(data);
       expect(categoryOf(loaded.subjects[0])).toBe('subjects');
       expect(await storage.db.syncOutbox.count()).toBe(0);
-      expect(parseBackup(JSON.stringify({ format: 'studycompass', version: 1, exportedAt: now, library: loaded }))).toEqual(data);
+      expect(parseBackup(JSON.stringify({ format: 'studycompass', version: 1, exportedAt: now, library: legacy }))).toEqual(data);
     } finally { await storage.db.delete(); }
   });
 

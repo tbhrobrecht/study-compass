@@ -155,6 +155,14 @@ test('keeps sending vocabulary progress while the sync controls are hidden', asy
       if (error) throw error;
       return data.map(row => row.data);
     }, { timeout: 30_000 }).toMatchObject([{ perfect: false, vocabulary: { firstAttempt: true } }]);
+    await expect.poll(async () => {
+      const { data, error } = await admin.from('study_learning_events').select('data').eq('owner_id', id);
+      if (error) throw error;
+      return data.map(row => row.data);
+    }, { timeout: 30_000 }).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'view', flashcard: false }),
+      expect.objectContaining({ kind: 'recall', ordinal: 1, correct: false }),
+    ]));
     await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeHidden();
     await page.getByRole('button', { name: 'Save & leave' }).click();
     await expect(page.getByRole('button', { name: 'Sync now' })).toBeHidden();

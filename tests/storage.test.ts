@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DexieStorage, StudyDatabase } from '../src/storage/dexie';
 import { createBackup, parseBackup } from '../src/domain/backup';
 import { emptyLibrary, type Attempt, type Library } from '../src/domain/model';
+import { sessionLearningEvents, type LearningEvent } from '../src/domain/learning-events';
+import { projectMastery } from '../src/domain/mastery';
 import { parseCsv } from '../src/domain/csv';
 import { fixture, now, question } from './fixtures';
 
@@ -23,6 +25,30 @@ describe('transactional local storage', () => {
     expect(data.items).toHaveLength(2); expect(data.sessions[0]).toMatchObject({ selected: ['a'], answered: true, revision: 1 });
     expect(data.attempts[0]).toEqual(attempt());
   });
+  it('commits learning events with session revisions and ignores a repeated reveal slot after reopen', async () => {
+    await store.restore(fixture());
+    const session = fixture().sessions[0];
+    const event = sessionLearningEvents(null, session, () => crypto.randomUUID())[0];
+    const bad = { ...event, id: crypto.randomUUID(), itemId: 'missing' };
+    await expect(store.commitSession({ ...session, revision: 1 }, 0, [], [event, bad])).rejects.toThrow('missing material');
+    expect((await store.load()).sessions[0].revision).toBe(0);
+    expect((await store.load()).learning_events).toEqual([]);
+    await store.commitSession({ ...session, revision: 1 }, 0, [], [event]);
+    const reveal = { id: crypto.randomUUID(), itemId: question.id, encounter: event.encounter, at: now,
+      kind: 'reveal', elapsedMs: 1000 } satisfies LearningEvent;
+    await store.recordLearning(reveal);
+    const name = store.db.name;
+    store.db.close();
+    store = new DexieStorage(new StudyDatabase(name));
+    await store.recordLearning({ ...reveal, id: crypto.randomUUID() });
+    const data = await store.load();
+    expect(data.learning_events).toHaveLength(2);
+    expect(projectMastery(data.learning_events).get(question.id)).toMatchObject({ exposures: 1, reveals: 1, score: 5 });
+    const backup = createBackup(data, now);
+    expect(JSON.parse(backup).version).toBe(5);
+    expect(parseBackup(backup)).toEqual(data);
+  });
+
   it('imports only new content and preserves IDs and existing history', async () => {
     await store.restore(fixture());
     const s = fixture().sessions[0];

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { IonApp, IonContent, IonFooter, IonHeader, IonIcon, IonPage, IonToolbar } from '@ionic/react';
 import { addOutline, homeOutline, libraryOutline, statsChartOutline, settingsOutline, compassOutline, moonOutline, sunnyOutline } from 'ionicons/icons';
 import { useRegisterSW } from 'virtual:pwa-register/react';
@@ -8,7 +8,10 @@ import { legacySetContext } from '../domain/learning-sets';
 import { categoryForDeck } from '../domain/categories';
 import { evaluateExercise, exercises, exerciseFor, exerciseSettings, isFlashcardReview, normaliseTranslation, type ExerciseId } from '../domain/exercises';
 import { nextQuestion, selectExerciseItems, selectItems, startSession, statistics } from '../domain/study';
-import { answerVocabulary, nextVocabularyHint, prepareVocabularyQuestion, scoredAttempts, vocabularyQuestion, vocabularyQueue } from '../domain/vocabulary-practice';
+import { answerVocabulary, nextDistractor, nextVocabularyHint, prepareVocabularyQuestion, scoredAttempts, vocabularyQuestion } from '../domain/vocabulary-practice';
+import { practiceOrder } from '../domain/adaptive-practice';
+import { encounterFor, recallEvent, sessionLearningEvents, type LearningEvent } from '../domain/learning-events';
+import { projectMastery } from '../domain/mastery';
 import { createBackup, parseBackup } from '../domain/backup';
 import { parseCsv } from '../domain/csv';
 import type { Device } from '../ports/device';
@@ -35,6 +38,10 @@ const navItems = [
   { id: 'settings', title: 'Settings', icon: settingsOutline },
 ] as const;
 type Theme = LibraryData['settings'][number]['theme'];
+function choiceCount(session: Session) {
+  const count = session.optionOrder.length;
+  return count === 2 || count === 3 || count === 4 ? count : 0;
+}
 const percent = (value: number | null) => value === null ? '—' : `${Math.round(value * 100)}%`;
 
 function PwaStatus({ studying, busy, focused }: { studying: boolean; busy: boolean; focused: boolean }) {
@@ -51,6 +58,7 @@ function PwaStatus({ studying, busy, focused }: { studying: boolean; busy: boole
 
 export function App({ storage, device, account, syncAttention, profile, restoreAccount, showAccount = false }: { storage: StudyStorage; device: Device; account?: ReactNode; syncAttention?: (openSettings: () => void) => ReactNode; profile: string; restoreAccount?: (source: LibraryData) => void; showAccount?: boolean }) {
   const [library, setLibrary] = useState<LibraryData>(emptyLibrary);
+  const mastery = useMemo(() => projectMastery(library.learning_events), [library.learning_events]);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const locking = useRef(false);
@@ -184,7 +192,14 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     setNotice(''); setError(''); setScreen('session');
   };
 
-  const saveSession = async (next: Session, previous: Session, attempts: Attempt[] = []) => storage.commitSession(next, previous.revision, attempts);
+  const saveSession = (next: Session, previous: Session | null, attempts: Attempt[] = [], events: LearningEvent[] = []) =>
+    storage.commitSession(next, previous?.revision ?? null, attempts, [...events, ...sessionLearningEvents(previous, next, device.id)]);
+
+  const recordPreview = async (event: LearningEvent) => {
+    let saved = false;
+    await run(async () => { await storage.recordLearning(event); saved = true; }, false);
+    return saved;
+  };
   const amend = (patch: Partial<Session>) => {
     if (!session) return;
     return run(() => saveSession({ ...session, ...patch, updatedAt: device.now(), revision: session.revision + 1 }, session));
@@ -223,21 +238,25 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     const definition = exercises[id];
     const category = categoryForDeck(library, deckId);
     const sessionFilter: Filter = { ...defaultFilter, deckId, category, target: options.target };
-    let matching = selectExerciseItems(library, sessionFilter, category, id);
+    const matching = selectExerciseItems(library, sessionFilter, category, id);
     const exercise = exerciseSettings(id, options.direction);
     const at = device.now();
     const vocabulary = id === 'vocabulary-practice';
+    const order = vocabulary || id === 'quick' ? options.practiceOrder : undefined;
     const saved = (vocabulary || id === 'flashcard-review') ? library.sessions.filter(s => s.status === 'active'
+      && (!vocabulary || (s.practiceOrder ?? 'adaptive') === order)
       && s.filter.category === category && s.exercise?.type === id && s.exercise.direction === exercise?.direction && s.filter.deckId === sessionFilter.deckId
       && s.filter.lectureId === sessionFilter.lectureId && s.filter.subjectId === sessionFilter.subjectId && s.filter.target === sessionFilter.target)
       .sort(mostRecentFirst)[0] : undefined;
-    if (vocabulary) matching = vocabularyQueue(matching, library.attempts, at);
     const scoring = definition.interaction === 'typed' || vocabulary ? 'all-or-nothing' : options.policy;
     let next = saved;
     const oldCards = new Set(saved?.queue);
     if (!next || (id === 'flashcard-review' && (matching.length !== oldCards.size || matching.some(item => !oldCards.has(item.id))))) {
-      next = prepareVocabularyQuestion(startSession(definition.mode, matching, sessionFilter, scoring, device.id(), at, options.count, options.minutes, exercise), library);
-      await storage.commitSession(next, null);
+      const ordered = order ? practiceOrder(matching, mastery, Date.parse(at), {
+        fromCards: vocabulary, unrestricted: order === 'unrestricted',
+      }) : matching;
+      next = prepareVocabularyQuestion(startSession(definition.mode, ordered, sessionFilter, scoring, device.id(), at, options.count, options.minutes, exercise, order), library);
+      await saveSession(next, null);
     } else {
       const revisited = { ...next, updatedAt: at, revision: next.revision + 1 };
       await saveSession(revisited, next);
@@ -249,13 +268,22 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     if (!session) return;
     const question = vocabularyQuestion(session, library.items);
     const result = question && answerVocabulary(session, question, id, device.id(), device.now());
-    if (result) void run(() => saveSession(result.next, session, result.attempt ? [result.attempt] : []));
+    const attempt = result?.attempt;
+    if (result) void run(() => saveSession(result.next, session, attempt ? [attempt] : [],
+      attempt ? [recallEvent(session, attempt, choiceCount(session))] : []));
   };
   const hintVocabulary = () => {
     if (!session) return;
     const question = vocabularyQuestion(session, library.items);
     const vocabularyHints = question && nextVocabularyHint(session, question);
     if (vocabularyHints) void amend({ vocabularyHints });
+  };
+  const hintChoice = () => {
+    if (!session || session.answered || session.mode !== 'quick') return;
+    const item = library.items.find(item => item.id === session.queue[session.index]);
+    const used = session.choiceHints ?? [];
+    const option = item?.kind === 'mcq' && nextDistractor(item, session, used);
+    if (option) void amend({ choiceHints: [...used, option] });
   };
   const moveCard = async (index: number) => {
     if (!session || !isFlashcardReview(session) || index < 0 || index >= session.queue.length || index === session.index) return false;
@@ -281,7 +309,7 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
       if (!item) throw new Error('Session study material is missing.');
       const attempt = makeAttempt(session, item, session.selected, null, typedAnswer);
       const next = session.mode === 'exam' ? nextQuestion(session, library.items, device.now()) : { ...session, answered: true, updatedAt: device.now(), revision: session.revision + 1 };
-      await saveSession(next, session, [attempt]);
+      await saveSession(next, session, [attempt], session.mode === 'exam' ? [] : [recallEvent(session, attempt, choiceCount(session))]);
     });
   };
   const rate = (recall: NonNullable<Attempt['recall']>) => {
@@ -289,7 +317,8 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     void run(async () => {
       const item = library.items.find(i => i.id === session.queue[session.index])!;
       const amended = recall === 'again' ? { ...session, queue: [...session.queue, item.id] } : session;
-      await saveSession(nextQuestion(amended, library.items, device.now()), session, [makeAttempt(session, item, [], recall)]);
+      const attempt = makeAttempt(session, item, [], recall);
+      await saveSession(nextQuestion(amended, library.items, device.now()), session, [attempt], [recallEvent(session, attempt, 0)]);
     });
   };
   const bookmark = (item: Item) => void run(() => storage.bookmark(item.id, !library.bookmarks.some(b => b.id === item.id), device.now()));
@@ -377,7 +406,7 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
       {screen === 'study-group' && studyGroup && <StudyGroupPage group={studyGroup} library={library}
         onSelect={deck => navigate('study-set', deck.id, deck.id)} onBack={() => navigate('home')} />}
       {studyView && studyDeck && studyGroup && <StudySetPage key={studyDeck.id} deck={studyDeck} group={studyGroup} library={library}
-        profile={profile} view={studyView} back={oneSet ? 'Study' : studyGroup.name} busy={busy}
+        mastery={mastery} now={now} profile={profile} view={studyView} back={oneSet ? 'Study' : studyGroup.name} busy={busy}
         onBack={() => studyView !== 'study-set' ? navigate('study-set', studyDeck.id)
           : oneSet ? navigate('home') : navigate('study-group', studyGroup.id)}
         onView={next => navigate(next, studyDeck.id, next === 'exam' ? 'Mock exam' : 'Practice')}
@@ -392,12 +421,15 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
         {management && <LibraryManagement library={library} groupId={management.groupId} initialDeckId={management.deckId} storage={storage}
           device={device} run={run} busy={busy} notify={setNotice} feedback={feedback} clearFeedback={clearFeedback} onClose={dismissManagement} />}
       </>}
-      {screen === 'session' && session && <SessionView key={session.id} session={session} library={library} now={now} busy={busy} focused={focused} onExit={() => navigate(sessionReturn, studySetScreen(sessionReturn) ? session.filter.deckId : '')} onSelect={id => {
+      {screen === 'session' && session && <SessionView key={session.id} session={session} library={library} mastery={mastery} device={device} onPreview={recordPreview} onChoiceHint={hintChoice} now={now} busy={busy} focused={focused} onExit={() => navigate(sessionReturn, studySetScreen(sessionReturn) ? session.filter.deckId : '')} onSelect={id => {
         if (session.deadline && Date.parse(device.now()) >= Date.parse(session.deadline)) { void run(() => finishExam(session)); return; }
         const item = library.items.find(i => i.id === session.queue[session.index]);
         if (item?.kind === 'mcq') amend({ selected: item.correct.length > 1 ? (session.selected.includes(id) ? session.selected.filter(a => a !== id) : [...session.selected, id]) : [id] });
       }} onReveal={() => amend({ revealed: !session.revealed })} onSubmit={submit} onNext={() => void run(() => {
-        const next = nextQuestion(session, library.items, device.now());
+        const encounter = encounterFor(session);
+        const missed = library.learning_events.some(event => event.kind === 'recall'
+          && event.itemId === session.queue[session.index] && event.encounter === encounter && !event.correct);
+        const next = nextQuestion(session, library.items, device.now(), mastery, missed);
         return saveSession(prepareVocabularyQuestion(next, library), session);
       })} onVocabularyChoice={chooseVocabulary} onVocabularyHint={hintVocabulary} onMoveCard={moveCard} onRate={rate} onBookmark={bookmark} onFinish={() => void run(() => finishExam(session))} />}
       {screen === 'progress' && <Progress library={library} filter={progressFilter} setFilter={setProgressFilter} now={now} />}

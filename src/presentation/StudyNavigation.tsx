@@ -4,12 +4,15 @@ import { arrowBackOutline, bookOutline, chevronForwardOutline, createOutline, do
 import { z } from 'zod';
 import { categoryOf } from '../domain/categories';
 import type { ExerciseId } from '../domain/exercises';
+import type { Mastery } from '../domain/mastery';
+import { MasterySummary } from './MasterySummary';
 import { legacySetContext } from '../domain/learning-sets';
 import { type Deck, type Library, type Subject, DirectionSchema, FilterSchema, Policy, defaultFilter, policies } from '../domain/model';
 import { selectExerciseItems } from '../domain/study';
 import { readView, saveView } from './view-storage';
 
 const optionsSchema = z.object({
+  practiceOrder: z.enum(['adaptive', 'unrestricted']).default('adaptive'),
   direction: DirectionSchema.default('target-first'),
   target: FilterSchema.shape.target.default('all'),
   policy: Policy.default('penalised'),
@@ -62,8 +65,8 @@ export function StudyGroupPage({ group, library, onSelect, onBack }: { group: Su
 
 export type StudySetScreen = 'study-set' | 'study-practice' | 'exam';
 
-export function StudySetPage({ deck, group, library, profile, view, back, busy, onBack, onView, onBegin }: {
-  deck: Deck; group: Subject; library: Library; profile: string; view: StudySetScreen; back: string; busy: boolean;
+export function StudySetPage({ deck, group, library, mastery, now, profile, view, back, busy, onBack, onView, onBegin }: {
+  deck: Deck; group: Subject; library: Library; mastery: ReadonlyMap<string, Mastery>; now: number; profile: string; view: StudySetScreen; back: string; busy: boolean;
   onBack: () => void; onView: (view: StudySetScreen) => void;
   onBegin: (exercise: ExerciseId, options: StudyOptions) => void;
 }) {
@@ -82,8 +85,9 @@ export function StudySetPage({ deck, group, library, profile, view, back, busy, 
   const vocabulary = language && !!matching('vocabulary-practice');
   const cards = language ? 'flashcard-review' : 'cards';
   const flashcards = matching(cards);
-  const hasQuestions = library.items.some(item => item.deckId === deck.id && item.kind === 'mcq');
-  const hasCards = library.items.some(item => item.deckId === deck.id && item.kind === 'card');
+  const items = library.items.filter(item => item.deckId === deck.id);
+  const hasQuestions = items.some(item => item.kind === 'mcq');
+  const hasCards = items.some(item => item.kind === 'card');
   const begin = (mode: ExerciseId) => onBegin(mode, options);
   const scoring = <label>Scoring policy<select value={options.policy} onChange={event => update({ policy: Policy.parse(event.target.value) })}>
     {Object.entries(policies).map(([id, value]) => <option key={id} value={id}>{value.name}</option>)}
@@ -128,9 +132,14 @@ export function StudySetPage({ deck, group, library, profile, view, back, busy, 
           {language && hasCards && <label>Translation direction<select value={options.direction} onChange={event => update({ direction: DirectionSchema.parse(event.target.value) })}>
             <option value="target-first">Target → Reference</option><option value="reference-first">Reference → Target</option>
           </select></label>}
+          {(hasQuestions || (language && hasCards)) && <label>Practice order
+          <select value={options.practiceOrder} onChange={event => update({ practiceOrder: optionsSchema.shape.practiceOrder.parse(event.target.value) })}>
+            <option value="adaptive">Adaptive</option><option value="unrestricted">Unrestricted (shuffle all matching items)</option>
+          </select></label>}
           {hasQuestions && scoring}
         </div>
       </details>}
+      {!!items.length && <MasterySummary items={items} mastery={mastery} now={now} />}
     </>}
   </div>;
 }

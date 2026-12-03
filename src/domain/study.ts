@@ -2,6 +2,9 @@ import { type Attempt, type Exercise, type Category, type Filter, type Item, typ
 import { optionOrder, shuffled } from './assessment';
 import { groupsIn } from './categories';
 import { exercises, exerciseFor, type ExerciseId } from './exercises';
+import { learning } from './learning-config';
+import { insertRetry, practiceOrder as orderPractice } from './adaptive-practice';
+import type { Mastery } from './mastery';
 import { scoredAttempts } from './vocabulary-practice';
 
 export function latestAttempts(attempts: readonly Attempt[]): Map<string, Attempt> {
@@ -27,25 +30,36 @@ export function selectExerciseItems(library: Library, filter: Filter, category: 
   return selectItems(source, { ...filter, category: scopedCategory }, definition.itemKind);
 }
 
-export function startSession(mode: Session['mode'], items: Item[], filter: Filter, policy: Session['policy'], id: string, now: string, count = items.length, minutes = 0, exercise?: Exercise): Session {
+export function startSession(mode: Session['mode'], items: Item[], filter: Filter, policy: Session['policy'], id: string, now: string, count = items.length, minutes = 0, exercise?: Exercise, practiceOrder?: Session['practiceOrder']): Session {
   if (!items.length) throw new Error('No matching study material. Import a deck or change your filters.');
   const definition = exerciseFor({ mode, exercise });
   if (mode !== definition.mode || items.some(item => item.kind !== definition.itemKind)
     || (exercise && (!filter.category || !definition.categories.includes(filter.category)))) throw new Error('Study material does not match this exercise.');
-  const queue = definition.interaction === 'vocabulary' || definition.interaction === 'browse' ? items
+  const queue = mode !== 'exam' && (practiceOrder || definition.interaction === 'vocabulary' || definition.interaction === 'browse') ? items
     : shuffled(items).slice(0, mode === 'exam' ? Math.max(1, Math.min(count, items.length)) : items.length);
-  return { id, mode, ...(exercise && { exercise }), status: 'active', queue: queue.map(i => i.id), index: 0, selected: [],
+  return { id, mode, ...(exercise && { exercise }), ...(mode !== 'exam' && practiceOrder && { practiceOrder }), status: 'active', queue: queue.map(i => i.id), index: 0, selected: [],
     optionOrder: queue[0].kind === 'mcq' ? optionOrder(queue[0]) : [], revealed: false, answered: false,
     policy, filter: { ...filter }, startedAt: now, questionStartedAt: now, updatedAt: now,
     deadline: mode === 'exam' && minutes > 0 ? new Date(Date.parse(now) + minutes * 60_000).toISOString() : null, revision: 0 };
 }
-export function nextQuestion(session: Session, items: readonly Item[], now: string): Session {
+export function nextQuestion(session: Session, items: readonly Item[], now: string, mastery?: ReadonlyMap<string, Mastery>, missed = false): Session {
   if (session.exercise?.type === 'vocabulary-practice' && !session.answered) throw new Error('Choose the correct translation to continue.');
-  let queue = [...session.queue];
+  let queue = session.practiceOrder === 'adaptive' ? insertRetry(session.queue, session.index, missed) : [...session.queue];
   let index = session.index + 1;
   let status = session.status;
   if (index >= queue.length) {
-    if (session.mode === 'quick') { queue = shuffled(queue); index = 0; }
+    if (session.mode === 'quick') {
+      const unique = [...new Set(queue)];
+      queue = session.practiceOrder && mastery ? orderPractice(unique.map(id => ({ id })), mastery, Date.parse(now), {
+        unrestricted: session.practiceOrder === 'unrestricted', previous: queue[session.index],
+      }).map(item => item.id) : shuffled(unique);
+      if (session.practiceOrder === 'adaptive' && missed) {
+        const previous = session.queue[session.index];
+        queue = queue.filter(id => id !== previous);
+        queue.splice(learning.practice.retryGap, 0, previous);
+      }
+      index = 0;
+    }
     else { status = 'complete'; index = queue.length; }
   }
   const item = items.find(i => i.id === queue[index]);
@@ -53,6 +67,7 @@ export function nextQuestion(session: Session, items: readonly Item[], now: stri
     answered: false, revealed: false, questionStartedAt: now, updatedAt: now, revision: session.revision + 1 };
   delete next.vocabularyOptions;
   delete next.vocabularyHints;
+  delete next.choiceHints;
   return next;
 }
 export function statistics(items: readonly Item[], attempts: readonly Attempt[]) {

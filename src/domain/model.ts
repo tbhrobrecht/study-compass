@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { LearningEvent } from './learning-events';
 
 export const Id = z.string().min(1).max(200);
 const Text = z.string().min(1).max(100_000);
@@ -64,6 +65,8 @@ export const SessionSchema = z.object({
   id: Id, mode: z.enum(['quick', 'cards', 'exam']), exercise: ExerciseSchema.optional(), status: z.enum(['active', 'complete']),
   queue: z.array(Id).min(1).max(100_000), index: z.number().int().nonnegative(),
   selected: z.array(AnswerId).max(4), optionOrder: z.array(AnswerId).max(4),
+  practiceOrder: z.enum(['adaptive', 'unrestricted']).optional(),
+  choiceHints: z.array(AnswerId).max(3).optional(),
   vocabularyOptions: z.array(Id).min(1).max(4).optional(),
   vocabularyHints: z.object({ example: z.string().min(1).max(vocabularyExampleLimit).optional(), eliminated: z.array(AnswerId).max(3) }).optional(),
   revealed: z.boolean(), answered: z.boolean(), policy: Policy, filter: FilterSchema,
@@ -77,9 +80,9 @@ export const SettingsSchema = z.object({ id: z.literal('preferences'), theme: z.
 export type Settings = z.infer<typeof SettingsSchema>;
 export interface Library {
   subjects: Subject[]; lectures: Lecture[]; decks: Deck[]; items: Item[];
-  attempts: Attempt[]; sessions: Session[]; bookmarks: Bookmark[]; settings: Settings[];
+  attempts: Attempt[]; sessions: Session[]; bookmarks: Bookmark[]; settings: Settings[]; learning_events: LearningEvent[];
 }
-export const emptyLibrary = (): Library => ({ subjects: [], lectures: [], decks: [], items: [], attempts: [], sessions: [], bookmarks: [], settings: [] });
+export const emptyLibrary = (): Library => ({ subjects: [], lectures: [], decks: [], items: [], attempts: [], sessions: [], bookmarks: [], settings: [], learning_events: [] });
 
 export function validateQuestion(q: Pick<Question, 'options' | 'correct'>): string | null {
   const ids = q.options.map(o => o.id);

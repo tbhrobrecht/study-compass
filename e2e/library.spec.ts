@@ -82,6 +82,7 @@ test('creates both set types in one manager and validates their file headers', a
   const upload = dialog.getByLabel('Choose Excel or CSV file');
   await upload.setInputFiles({ name: 'missing.csv', mimeType: 'text/csv', buffer: Buffer.from('Word,Pinyin\nBonjour,bɔ̃ʒuʁ') });
   await expect(dialog.getByText(/Vocabulary needs term and definition/)).toBeVisible();
+  await expect(upload).toBeEnabled();
   await upload.setInputFiles({ name: 'french.csv', mimeType: 'text/csv', buffer: Buffer.from('Word,English Translation\nBonjour,Hello') });
   await dialog.getByRole('button', { name: 'Import 1 new items' }).click();
   await expect(dialog.getByText(/Imported 1 new items/)).toBeVisible();

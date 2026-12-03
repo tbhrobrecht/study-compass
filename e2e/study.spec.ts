@@ -99,15 +99,20 @@ test('imports both legacy CSV types with validation, duplicates and export', asy
 test('flashcards repeat forgotten cards and record recall history', async ({ page }) => {
   await example(page); await page.getByRole('button', { name: /^Flashcards/ }).click();
   const term = await page.locator('.question-text').innerText();
-  await page.locator('.flashcard-current .flashcard-lower').click();
+  const reveal = page.getByRole('button', { name: 'Reveal answer', exact: true });
+  const revealCard = async () => {
+    await expect(reveal).toBeEnabled();
+    await reveal.press('Enter');
+  };
+  await revealCard();
   await expect(page.locator('.flashcard-translation')).toBeVisible();
   await page.getByRole('button', { name: 'Again', exact: true }).click();
   for (let i = 0; i < 2; i++) {
-    await page.locator('.flashcard-current .flashcard-lower').click();
+    await revealCard();
     await page.getByRole('button', { name: 'Good', exact: true }).click();
   }
   await expect(page.locator('.question-text')).toHaveText(term);
-  await page.locator('.flashcard-current .flashcard-lower').click();
+  await revealCard();
   await page.getByRole('button', { name: 'Easy', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Session complete' })).toBeVisible();
   await expect(page.getByText('3.00 / 4 points', { exact: false })).toBeVisible();
@@ -126,6 +131,11 @@ test('exam hides feedback, resumes, and scores unattempted questions on finish',
   await expect(page.getByRole('heading', { name: 'Exam complete' })).toBeVisible();
   await expect(page.getByText(/\/ 3 points/)).toBeVisible();
   await expect(page.getByText('Unanswered', { exact: false }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Study', exact: true }).click();
+  await page.getByRole('button', { name: 'Back to A first look', exact: true }).click();
+  const mastery = page.getByRole('region', { name: 'Set mastery' });
+  await expect(mastery.getByText('0% mastery')).toBeVisible();
+  await expect(mastery.getByText('Unseen 7')).toBeVisible();
 });
 
 test('timed exam expires after being left and resumed', async ({ page }) => {
