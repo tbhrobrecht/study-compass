@@ -297,6 +297,7 @@ test('resumes an offline Matching round and its results on a second device', asy
     await context.setOffline(true);
     await studyMode(page, 'Matching').click();
     const board = page.locator('.matching-board');
+    await expect(board.locator('button')).toHaveCount(6);
     const order = await board.locator('button').allTextContents();
     await board.getByRole('button', { name: 'Opportunity cost', exact: true }).click();
     await board.getByRole('button', { name: /best alternative forgone/ }).click();
@@ -306,13 +307,21 @@ test('resumes an offline Matching round and its results on a second device', asy
     await nav(page, 'Settings');
     await expect(syncStatus(page)).toContainText('Up to date · 0 pending', { timeout: 30_000 });
 
+    const cloudRound = async () => {
+      const result = await admin.from('study_sessions').select('data').eq('owner_id', id).maybeSingle();
+      expect(result.error).toBeNull();
+      return result.data?.data;
+    };
+    await expect.poll(cloudRound, { timeout: 30_000 }).toMatchObject({
+      status: 'active', matching: { moves: [{ term: expect.any(String), definition: expect.any(String), first: 'term' }] },
+    });
     const phone = await second.newPage();
     await phone.goto('/');
     await login(phone, email, password);
     await nav(phone, 'Study');
     await phone.getByRole('button', { name: /Resume.*Matching/ }).click();
     const phoneBoard = phone.locator('.matching-board');
-    expect(await phoneBoard.locator('button').allTextContents()).toEqual(order);
+    await expect(phoneBoard.locator('button')).toHaveText(order);
     await expect(phoneBoard.getByRole('button', { name: 'Opportunity cost, matched' })).toBeDisabled();
     await phoneBoard.getByRole('button', { name: /after variable costs/ }).click();
     await phoneBoard.getByRole('button', { name: 'Contribution margin', exact: true }).click();
@@ -323,9 +332,7 @@ test('resumes an offline Matching round and its results on a second device', asy
     await phone.getByRole('button', { name: 'Leave Matching' }).click();
     await nav(phone, 'Settings');
     await expect(syncStatus(phone)).toContainText('Up to date · 0 pending', { timeout: 30_000 });
-    const result = await admin.from('study_sessions').select('data').eq('owner_id', id);
-    expect(result.error).toBeNull();
-    expect(result.data?.[0].data).toMatchObject({ status: 'complete', matching: { interrupted: true } });
+    await expect.poll(cloudRound, { timeout: 30_000 }).toMatchObject({ status: 'complete', matching: { interrupted: true } });
   } finally {
     await second.close();
     expect((await admin.auth.admin.deleteUser(id)).error).toBeNull();
