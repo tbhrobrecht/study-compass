@@ -1,3 +1,4 @@
+import { gradeTranslation, translationHints } from '../domain/typed-translation';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { IonApp, IonContent, IonFooter, IonHeader, IonIcon, IonPage, IonToolbar } from '@ionic/react';
 import { addOutline, homeOutline, libraryOutline, statsChartOutline, settingsOutline, compassOutline, moonOutline, sunnyOutline } from 'ionicons/icons';
@@ -5,7 +6,7 @@ import { useRegisterSW } from 'virtual:pwa-register/react';
 import { Capacitor } from '@capacitor/core';
 import { type AnswerId, type Attempt, type Filter, type Item, type Library as LibraryData, type Session, type Subject, defaultFilter, emptyLibrary } from '../domain/model';
 import { legacySetContext } from '../domain/learning-sets';
-import { categoryForDeck } from '../domain/categories';
+import { categoryForDeck, groupForDeck } from '../domain/categories';
 import { evaluateExercise, exercises, exerciseFor, exerciseSettings, isFlashcardReview, normaliseTranslation, type ExerciseId } from '../domain/exercises';
 import { nextQuestion, selectExerciseItems, selectItems, startSession, statistics } from '../domain/study';
 import { answerVocabulary, nextDistractor, nextVocabularyHint, prepareVocabularyQuestion, scoredAttempts, vocabularyQuestion } from '../domain/vocabulary-practice';
@@ -172,7 +173,7 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
   const session = library.sessions.find(s => s.id === activeId);
   const focused = screen === 'session' && session?.status === 'active' && session.mode !== 'exam';
   const reviewingFlashcards = screen === 'session' && session?.status === 'active' && isFlashcardReview(session);
-  const practicingChoices = focused && (session?.mode === 'quick' || session?.exercise?.type === 'vocabulary-practice');
+  const practicingChoices = focused && (session?.mode === 'quick' || session?.exercise?.type === 'vocabulary-practice' || session?.exercise?.type === 'typed-translation');
   useEffect(() => { if (screen === 'session') void content.current?.scrollToTop(0); }, [screen, session?.questionStartedAt]);
   const resume = library.sessions.filter(s => s.status === 'active').sort(mostRecentFirst)[0];
   const rememberPage = (focus?: string) => {
@@ -206,10 +207,12 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
   };
   const makeAttempt = useCallback((s: Session, item: Item, selected: AnswerId[], recall: Attempt['recall'] = null, typedAnswer?: string): Attempt => {
     const at = device.now();
+    const typed = item.kind === 'card' && s.exercise?.type === 'typed-translation' && typedAnswer !== undefined;
     const result = evaluateExercise(s, item, selected, recall, typedAnswer);
+    const grade = typed ? gradeTranslation(typedAnswer, item, s.exercise) : result;
     return { id: device.id(), sessionId: s.id, itemId: item.id, at,
       responseMs: Math.max(0, Date.parse(at) - Date.parse(s.questionStartedAt)), selected: result.selected,
-      score: result.score, perfect: result.perfect, policy: s.policy, recall, ...(typedAnswer !== undefined && { typedAnswer }) };
+      score: grade.score, perfect: grade.perfect, policy: s.policy, recall, ...(typed && { typedRound: s.index, typedAnswer }) };
   }, [device]);
 
   const finishExam = useCallback(async (s: Session) => {
@@ -242,8 +245,9 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     const exercise = exerciseSettings(id, options.direction);
     const at = device.now();
     const vocabulary = id === 'vocabulary-practice';
-    const order = vocabulary || id === 'quick' ? options.practiceOrder : undefined;
-    const saved = (vocabulary || id === 'flashcard-review') ? library.sessions.filter(s => s.status === 'active'
+    const typed = definition.interaction === 'typed';
+    const order = typed ? 'adaptive' : vocabulary || id === 'quick' ? options.practiceOrder : undefined;
+    const saved = (typed || vocabulary || id === 'flashcard-review') ? library.sessions.filter(s => s.status === 'active'
       && (!vocabulary || (s.practiceOrder ?? 'adaptive') === order)
       && s.filter.category === category && s.exercise?.type === id && s.exercise.direction === exercise?.direction && s.filter.deckId === sessionFilter.deckId
       && s.filter.lectureId === sessionFilter.lectureId && s.filter.subjectId === sessionFilter.subjectId && s.filter.target === sessionFilter.target)
@@ -285,6 +289,17 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     const option = item?.kind === 'mcq' && nextDistractor(item, session, used);
     if (option) void amend({ choiceHints: [...used, option] });
   };
+  const hintTranslation = () => {
+    if (!session || session.answered || session.exercise?.type !== 'typed-translation') return;
+    const card = library.items.find(item => item.id === session.queue[session.index]);
+    if (card?.kind !== 'card') return;
+    const language = groupForDeck(library, card.deckId)?.language;
+    const locale = session.exercise.direction === 'reference-first' ? language?.targetLocale : language?.referenceLocale;
+    const used = session.typedHints ?? 0;
+    if (used < translationHints(session, card, locale).length && used < 2) {
+      void amend({ typedHints: used === 0 ? 1 : 2 });
+    }
+  };
   const moveCard = async (index: number) => {
     if (!session || !isFlashcardReview(session) || index < 0 || index >= session.queue.length || index === session.index) return false;
     const at = device.now();
@@ -299,15 +314,15 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
     }, false);
     return saved;
   };
-  const submit = (typedAnswer?: string) => {
+  const submit = (typedAnswer?: string, reveal = false) => {
     if (!session || session.answered) return;
     const interaction = exerciseFor(session).interaction;
-    if ((interaction !== 'choice' && interaction !== 'typed') || (interaction === 'typed' && (!typedAnswer || !normaliseTranslation(typedAnswer)))) return;
+    if ((interaction !== 'choice' && interaction !== 'typed') || (interaction === 'typed' && !reveal && (!typedAnswer || !normaliseTranslation(typedAnswer)))) return;
     void run(async () => {
       if (session.deadline && Date.parse(device.now()) >= Date.parse(session.deadline)) return finishExam(session);
       const item = library.items.find(i => i.id === session.queue[session.index]);
       if (!item) throw new Error('Session study material is missing.');
-      const attempt = makeAttempt(session, item, session.selected, null, typedAnswer);
+      const attempt = makeAttempt(session, item, session.selected, null, interaction === 'typed' && reveal ? '' : typedAnswer);
       const next = session.mode === 'exam' ? nextQuestion(session, library.items, device.now()) : { ...session, answered: true, updatedAt: device.now(), revision: session.revision + 1 };
       await saveSession(next, session, [attempt], session.mode === 'exam' ? [] : [recallEvent(session, attempt, choiceCount(session))]);
     });
@@ -425,7 +440,7 @@ export function App({ storage, device, account, syncAttention, profile, restoreA
         if (session.deadline && Date.parse(device.now()) >= Date.parse(session.deadline)) { void run(() => finishExam(session)); return; }
         const item = library.items.find(i => i.id === session.queue[session.index]);
         if (item?.kind === 'mcq') amend({ selected: item.correct.length > 1 ? (session.selected.includes(id) ? session.selected.filter(a => a !== id) : [...session.selected, id]) : [id] });
-      }} onReveal={() => amend({ revealed: !session.revealed })} onSubmit={submit} onNext={() => void run(() => {
+      }} onReveal={() => amend({ revealed: !session.revealed })} onSubmit={submit} onTypedHint={hintTranslation} onTypedReveal={() => submit(undefined, true)} onNext={() => void run(() => {
         const encounter = encounterFor(session);
         const missed = library.learning_events.some(event => event.kind === 'recall'
           && event.itemId === session.queue[session.index] && event.encounter === encounter && !event.correct);

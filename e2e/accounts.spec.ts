@@ -174,6 +174,63 @@ test('keeps sending vocabulary progress while the sync controls are hidden', asy
   }
 });
 
+test('syncs typed hints and a single graded attempt to a second device', async ({ page, browser }) => {
+  test.setTimeout(150_000);
+  const { admin } = await localBackend(page);
+  const suffix = crypto.randomUUID();
+  const email = 'typed-' + suffix + '@example.test';
+  const password = 'Test-' + suffix + '-Aa1!';
+  const created = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+  expect(created.error).toBeNull();
+  const id = created.data.user!.id;
+  const second = await browser.newContext({ baseURL: 'http://127.0.0.1:4173', viewport: page.viewportSize() });
+  try {
+    await page.goto('/');
+    await login(page, email, password);
+    const at = new Date().toISOString();
+    const deckId = 'typed-french';
+    const material = { ...emptyLibrary(),
+      subjects: [{ id: 'fr-typed', name: 'French', language: { targetLocale: 'fr', referenceLocale: 'en' } }],
+      decks: [{ id: deckId, name: 'Greetings', subjectId: 'fr-typed', lectureId: null, createdAt: at }],
+      items: parseCsv('term,definition,Alternative translations\nBonjour,Good morning,Hello\n').rows
+        .map(row => ({ ...row, deckId, id: 'bonjour', createdAt: at })),
+    };
+    await page.getByLabel('Choose backup to restore').setInputFiles({
+      name: 'typed.json', mimeType: 'application/json', buffer: Buffer.from(createBackup(material, at)),
+    });
+    await page.getByRole('dialog', { name: 'Review library merge' }).getByRole('button', { name: 'Confirm merge' }).click();
+    await expect(syncStatus(page)).toContainText('Up to date · 0 pending', { timeout: 30_000 });
+    await openStudyGroup(page, 'French');
+    await studyMode(page, 'Typed translation').click();
+    await page.getByRole('button', { name: 'Get a hint' }).click();
+    await expect(page.getByText('Good…', { exact: true })).toBeVisible();
+    await page.getByLabel('Your translation').fill('HELLO!');
+    await page.getByLabel('Your translation').press('Enter');
+    await expect(page.getByRole('heading', { name: /Correct.*With help/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Save & leave' }).click();
+    await nav(page, 'Settings');
+    await expect(syncStatus(page)).toContainText('Up to date · 0 pending', { timeout: 30_000 });
+
+    const phone = await second.newPage();
+    await phone.goto('/');
+    await login(phone, email, password);
+    await nav(phone, 'Study');
+    await phone.getByRole('button', { name: /Resume/ }).click();
+    await expect(phone.getByRole('heading', { name: /Correct.*With help/ })).toBeVisible();
+    await expect(phone.getByText('Your answer: HELLO!')).toBeVisible();
+    const attempts = await admin.from('study_attempts').select('data').eq('owner_id', id);
+    expect(attempts.error).toBeNull();
+    expect(attempts.data?.map(row => row.data)).toMatchObject([{ typedRound: 0, typedAnswer: 'HELLO!', score: 1 }]);
+    const events = await admin.from('study_learning_events').select('data').eq('owner_id', id);
+    expect(events.error).toBeNull();
+    expect(events.data?.map(row => row.data).filter(event => event.kind === 'recall'))
+      .toMatchObject([{ kind: 'recall', choices: 0, correct: true, ordinal: 1, hints: 1 }]);
+  } finally {
+    await second.close();
+    expect((await admin.auth.admin.deleteUser(id)).error).toBeNull();
+  }
+});
+
 test.describe('full-size account restore',()=>{
   // Keep fault-injected RPCs visible to Playwright routing. The account journey
   // above and study/real-material suites also run with service workers enabled.

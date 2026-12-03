@@ -5,46 +5,49 @@ import { browserSpeech } from '../platform/speech';
 
 export type SpokenText = { text: string; locale: string };
 
-function usePronunciation({ text, locale }: SpokenText, automatic: boolean) {
+export function FlashcardSpeaker({ term, autoPrompt, disabled, buttonRef, label = 'Pronounce term' }: {
+  term: SpokenText; autoPrompt?: SpokenText; disabled: boolean; label?: string; buttonRef?: Ref<HTMLButtonElement>;
+}) {
   const [speech] = useState(() => browserSpeech(window));
-  const [status, setStatus] = useState<'playing' | 'stopped' | 'unavailable'>('stopped');
+  const [status, setStatus] = useState<'stopped' | 'playing' | 'unavailable'>('stopped');
+  const pending = useRef<number | undefined>(undefined);
+  const autoText = autoPrompt?.text;
+  const autoLocale = autoPrompt?.locale;
   useEffect(() => {
     if (!speech) return;
-    const playback = automatic ? requestAnimationFrame(() => speech.play(text, locale, setStatus)) : undefined;
-    return () => {
-      if (playback !== undefined) cancelAnimationFrame(playback);
+    if (autoText && autoLocale && !document.hidden) {
+      pending.current = requestAnimationFrame(() => speech.play(autoText, autoLocale, setStatus));
+    }
+    const stop = () => {
+      if (pending.current !== undefined) cancelAnimationFrame(pending.current);
+      pending.current = undefined;
       speech.stop();
     };
-  }, [speech, automatic, text, locale]);
-  return { speech, status, setStatus };
-}
-
-export function Pronunciation({ prompt, answer, automatic }: { prompt: SpokenText; answer?: SpokenText; automatic: boolean }) {
-  const { speech, status, setStatus } = usePronunciation(prompt, automatic);
-  const { text, locale } = prompt;
-
-  if (!speech) return <p className="meta">Pronunciation is unavailable in this browser.</p>;
-  return <div className="speech-controls">
-    <div className="button-row">
-      <button onClick={() => speech.play(text, locale, setStatus)}>Play prompt</button>
-      {answer && <button onClick={() => speech.play(answer.text, answer.locale, setStatus)}>Play answer</button>}
-      <button disabled={status !== 'playing'} onClick={() => { speech.stop(); setStatus('stopped'); }}>Stop audio</button>
-    </div>
-    {status === 'unavailable' && <p className="meta" role="status">Pronunciation could not play. Check your device voices or try Play again.</p>}
-  </div>;
-}
-
-export function FlashcardSpeaker({ term, autoPrompt, disabled, buttonRef }: {
-  term: SpokenText; autoPrompt?: SpokenText; disabled: boolean; buttonRef?: Ref<HTMLButtonElement>;
-}) {
-  const { speech, status, setStatus } = usePronunciation(autoPrompt ?? term, !!autoPrompt);
+    const visibilityChanged = () => {
+      if (document.hidden) {
+        stop();
+        setStatus('stopped');
+      }
+    };
+    document.addEventListener('visibilitychange', visibilityChanged);
+    window.addEventListener('pagehide', stop);
+    return () => {
+      stop();
+      window.removeEventListener('pagehide', stop);
+      document.removeEventListener('visibilitychange', visibilityChanged);
+    };
+  }, [speech, autoText, autoLocale, term.text, term.locale]);
   const hint = useId();
   const press = useRef<{ id: number; x: number; y: number; started: number; moved: boolean } | null>(null);
   const clickRate = useRef<number | null>(1);
-  const play = (rate: number) => speech?.play(term.text, term.locale, setStatus, rate);
+  const play = (rate: number) => {
+    if (pending.current !== undefined) cancelAnimationFrame(pending.current);
+    pending.current = undefined;
+    speech?.play(term.text, term.locale, setStatus, rate);
+  };
   return <>
-    <button ref={buttonRef} className={`flashcard-tool icon-button ${status === 'playing' ? 'is-playing' : ''}`} aria-label="Pronounce term"
-      aria-describedby={hint} disabled={!speech || disabled} title="Pronounce term · Hold for slower audio"
+    <button ref={buttonRef} className={`flashcard-tool icon-button ${status === 'playing' ? 'is-playing' : ''}`} aria-label={label}
+      aria-describedby={hint} disabled={!speech || disabled} title={label + ' · Hold for slower audio'}
       onPointerDown={event => {
         if (!event.isPrimary || event.button !== 0) return;
         press.current = { id: event.pointerId, x: event.clientX, y: event.clientY, started: event.timeStamp, moved: false };

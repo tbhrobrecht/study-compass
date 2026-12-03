@@ -50,7 +50,7 @@ test('scopes practice by group and persists reverse typed results across a reloa
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Correct' })).toBeVisible();
   await expect(page.getByText('Your answer: Bonjour')).toBeVisible();
-  await page.getByRole('button', { name: 'Next question' }).click();
+  await page.getByRole('button', { name: 'Finish translation' }).click();
   await expect(page.getByText('1.00 / 1 points', { exact: false })).toBeVisible();
   await mainNav(page, 'Progress');
   await expect(page.getByRole('heading', { name: 'French' })).toBeVisible();

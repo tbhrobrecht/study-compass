@@ -145,7 +145,7 @@ describe('shared exercises and typed history', () => {
     expect(evaluateExercise(forward, accented, [], null, 'Cafe noir').score).toBe(0);
     expect(evaluateExercise(session, vocabulary, [], null, 'salut').score).toBe(0);
     expect(evaluateExercise(fixture().sessions[0], question, ['a', 'b', 'c'], null).score).toBe(.5);
-    expect(nextQuestion(session, [vocabulary], now)).toMatchObject({ status: 'complete', exercise: session.exercise });
+    expect(nextQuestion({ ...session, answered: true }, [vocabulary], now)).toMatchObject({ status: 'complete', exercise: session.exercise });
     expect(() => startSession('cards', [question], languageFilter, 'penalised', 'bad', now)).toThrow(/match/);
   });
 
